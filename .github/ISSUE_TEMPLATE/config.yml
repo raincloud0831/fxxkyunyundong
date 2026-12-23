@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📦 下载发行包
+    url: https://github.com/raincloud0831/fxxkyunyundong/releases
+    about: 先确认你用的是最新版本；旧版本的已知问题可能已经修好
+  - name: 📖 使用说明与常见问题
+    url: https://github.com/raincloud0831/fxxkyunyundong#readme
+    about: 安装、登录、跑区绘制、跑步参数与人脸方案都写在 README 里
+  - name: 💬 问题与交流
+    url: https://github.com/raincloud0831/fxxkyunyundong/issues
+    about: 使用心得、想法交流或不确定的问题都可以到 Issues 留言

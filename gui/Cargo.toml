@@ -1,0 +1,33 @@
+[package]
+name = "fxxkyunyundong-gui"
+version = "3.1.0"
+edition = "2021"
+description = "Rust + WebView2 desktop shell for fxxkyunyundong"
+
+[[bin]]
+name = "fxxkyunyundong-gui"
+path = "src/main.rs"
+
+[dependencies]
+wry = { version = "0.48.0", default-features = false, features = ["protocol"] }
+tao = "0.31.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }
+open = "5"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+

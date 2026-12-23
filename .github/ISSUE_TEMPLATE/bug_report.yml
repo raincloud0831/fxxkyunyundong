@@ -1,0 +1,114 @@
+name: 🐛 Bug 报告
+description: 程序报错、闪退、功能不正常
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先确认：
+        1. 用的是**最新发行包**（[Releases](https://github.com/raincloud0831/fxxkyunyundong/releases)）；
+        2. 已经翻过 README 的「常见问题」；
+        3. 日志里没有明显的网络/校园网问题。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 发行包文件名里的版本，或界面「设置 → 关于」里显示的 vX.Y
+      placeholder: "例如 v1.2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: 你是怎么运行的
+      options:
+        - 下载 Releases 里的 fxxkyunyundong-X.Y.zip，双击 一键运行.bat
+        - 从源码跑（python fxxkyunyundong.py）
+        - 自己打的包（Nuitka / 其他）
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 系统与 Python
+      description: Windows 版本 + 是否用了自带环境
+      placeholder: "Windows 11 23H2 · 用的是脚本自带的 Python 3.11"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的功能
+      multiple: true
+      options:
+        - 安装 / 启动 / 一键运行.bat
+        - 登录与会话（学号密码、设备 ID、同设备接管）
+        - 跑步提交（快速 / 慢速 / 日志）
+        - 人脸方案（新建、切换、加照片、抽查）
+        - 记录列表 / 记录详情 / 轨迹地图
+        - 轨迹绘制 / 跑区保存
+        - 导出（CSV / JSON）
+        - 界面（主题、液态玻璃、热刷新）
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 尽量写成 1、2、3，能稳定复现最好
+      placeholder: |
+        1. 打开客户端，登录
+        2. 进入「跑步参数」或「轨迹绘制」
+        3. 点击开始后出现…
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 报错原文可以直接贴；闪退请说明点了哪个按钮
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志片段
+      description: |
+        `logs/app.log` 末尾 30~50 行即可。**提交前请删掉 token、学号、姓名、设备 ID 等个人信息。**
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图 / 其他补充
+      description: 可以直接拖图片进来
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已经把日志里的 token / 学号 / 姓名等个人信息删掉了
+          required: true
+        - label: 我确认这是本项目的问题，而不是校园网/平台维护导致的
+          required: false

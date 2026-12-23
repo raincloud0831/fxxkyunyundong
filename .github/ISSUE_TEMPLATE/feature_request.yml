@@ -1,0 +1,61 @@
+name: ✨ 功能建议
+description: 想要的新功能、想改的交互、想加的平台支持
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先说清楚**要解决什么问题**，比直接给方案更有用。
+        如果只是想问「能不能加 XX」，也欢迎，但请把使用场景写具体一点。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决的问题
+      description: 现在哪里不方便 / 缺什么
+      placeholder: "例如：每天要手动改配速区间，希望能一次存几套常用的跑步参数并一键切换"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望的实现方式
+      description: 有想法就写，没想好写「不确定」也行
+    validations:
+      required: false
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      multiple: true
+      options:
+        - 跑步提交 / 轨迹算法
+        - 登录与会话
+        - 人脸方案
+        - 界面 / 主题
+        - 记录与导出
+        - 安装与打包
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现在你怎么绕过去的
+      description: 用别的工具、手动改配置、干脆不用——都能帮助判断优先级
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: 参与意愿
+      options:
+        - label: 我愿意自己提 PR 实现这个功能
+          required: false
+        - label: 我可以帮忙测试 / 提供日志
+          required: false
