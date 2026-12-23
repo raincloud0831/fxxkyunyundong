@@ -7,7 +7,8 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $release = Join-Path $root "release"
 $build = Join-Path $root "build\rust"
-New-Item -ItemType Directory -Force -Path $release, $build | Out-Null
+$embeddedDir = Join-Path $root "gui\embedded"
+New-Item -ItemType Directory -Force -Path $release, $build, $embeddedDir | Out-Null
 $python = (Get-Command python -ErrorAction Stop).Source
 $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
 if ($cargoCmd) {
@@ -20,7 +21,7 @@ $env:Path = (Split-Path $cargo) + ";" + $env:Path
 Push-Location $root
 try {
     if (-not $GuiOnly) {
-        Write-Host "[1/2] 构建 Python 业务 sidecar（不含 PyQt6）..."
+        Write-Host "[1/2] 构建 Python 业务后端（不含 PyQt6）并准备内嵌..."
         $log = Join-Path $build "backend_build.log"
         $sidecarDir = Join-Path $build "sidecar"
         $oldNativePref = $ErrorActionPreference
@@ -39,8 +40,8 @@ try {
             throw "sidecar 构建失败（退出码 $nativeCode）"
         }
         Copy-Item (Join-Path $sidecarDir "fxxkyunyundong-backend.exe") `
-            (Join-Path $release "fxxkyunyundong-backend.exe") -Force
-        Write-Host "      完成：release\fxxkyunyundong-backend.exe"
+            (Join-Path $embeddedDir "fxxkyunyundong-backend.exe") -Force
+        Write-Host "      完成：已准备内嵌业务后端"
     }
     if (-not $BackendOnly) {
         Write-Host "[2/2] 构建 Rust GUI（tao + wry / WebView2）..."
@@ -58,10 +59,12 @@ try {
         }
         Copy-Item (Join-Path $root "gui\target\release\fxxkyunyundong-gui.exe") `
             (Join-Path $release "fxxkyunyundong.exe") -Force
+        $oldSidecar = Join-Path $release "fxxkyunyundong-backend.exe"
+        if (Test-Path -LiteralPath $oldSidecar) { Remove-Item -LiteralPath $oldSidecar -Force }
         Write-Host "      完成：release\fxxkyunyundong.exe"
     }
     Get-ChildItem -LiteralPath $release -File |
-        Where-Object { $_.Name -in @("fxxkyunyundong.exe", "fxxkyunyundong-backend.exe") } |
+        Where-Object { $_.Name -eq "fxxkyunyundong.exe" } |
         ForEach-Object { "{0}  {1:N2} MB" -f $_.Name, ($_.Length / 1MB) }
 }
 finally {

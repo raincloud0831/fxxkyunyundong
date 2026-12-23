@@ -62,6 +62,7 @@ build/
 qa/
 rust_qa/
 gui/target/
+gui/embedded/
 
 # ── 发行二进制不入库（本地 release/ 直接交付；旧 PyQt6 回退包体积过大） ──
 release/*.exe

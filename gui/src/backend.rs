@@ -14,6 +14,18 @@ use tao::event_loop::EventLoopProxy;
 
 use crate::UserEvent;
 
+/// 单文件发行：业务 sidecar 在编译期内嵌，运行时按内容摘要释放到数据目录。
+static EMBEDDED_BACKEND: &[u8] = include_bytes!("../embedded/fxxkyunyundong-backend.exe");
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 pub fn app_data_root() -> PathBuf {
     if let Ok(raw) = env::var("FXXK_DATA_DIR") {
         if !raw.trim().is_empty() {
@@ -27,29 +39,44 @@ pub fn app_data_root() -> PathBuf {
     PathBuf::from(base).join("FxxkYunYundong")
 }
 
-fn backend_command() -> (PathBuf, Vec<String>) {
-    if let Ok(exe) = env::var("FXXK_BACKEND_EXE") {
-        let path = PathBuf::from(exe);
-        if path.is_file() {
-            return (path, Vec::new());
-        }
-    }
-    if let Ok(current) = env::current_exe() {
-        if let Some(dir) = current.parent() {
-            let sidecar = dir.join("fxxkyunyundong-backend.exe");
-            if sidecar.is_file() {
-                return (sidecar, Vec::new());
+fn ensure_embedded_backend() -> Result<PathBuf, String> {
+    let runtime = app_data_root().join("runtime");
+    fs::create_dir_all(&runtime)
+        .map_err(|e| format!("无法创建运行时目录 {}：{e}", runtime.display()))?;
+    let digest = fnv1a64(EMBEDDED_BACKEND);
+    let target = runtime.join(format!("fxxkyunyundong-backend-{digest:016x}.exe"));
+    if let Ok(meta) = fs::metadata(&target) {
+        if meta.len() == EMBEDDED_BACKEND.len() as u64 {
+            if let Ok(existing) = fs::read(&target) {
+                if fnv1a64(&existing) == digest {
+                    return Ok(target);
+                }
             }
         }
     }
-    // 开发模式：gui/target/<profile>/exe → 仓库根目录的 backend_server.py
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let script = root.join("backend_server.py");
-    let python = env::var("FXXK_PYTHON").unwrap_or_else(|_| "python".to_string());
-    (PathBuf::from(python), vec![script.to_string_lossy().to_string()])
+    let tmp = runtime.join(format!(
+        "fxxkyunyundong-backend-{digest:016x}.{}.tmp",
+        std::process::id()
+    ));
+    fs::write(&tmp, EMBEDDED_BACKEND)
+        .map_err(|e| format!("释放内置业务后端失败 {}：{e}", tmp.display()))?;
+    let _ = fs::remove_file(&target);
+    if let Err(rename_err) = fs::rename(&tmp, &target) {
+        fs::copy(&tmp, &target)
+            .map_err(|copy_err| format!("释放内置业务后端失败：{rename_err} / {copy_err}"))?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(target)
+}
+
+fn backend_command() -> Result<(PathBuf, Vec<String>), String> {
+    if let Ok(exe) = env::var("FXXK_BACKEND_EXE") {
+        let path = PathBuf::from(exe);
+        if path.is_file() {
+            return Ok((path, Vec::new()));
+        }
+    }
+    Ok((ensure_embedded_backend()?, Vec::new()))
 }
 
 pub struct Backend {
@@ -60,7 +87,7 @@ pub struct Backend {
 
 impl Backend {
     pub fn start(proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
-        let (program, args) = backend_command();
+        let (program, args) = backend_command()?;
         let logs = app_data_root().join("logs");
         let _ = fs::create_dir_all(&logs);
         let log_path = logs.join("rust-backend.log");

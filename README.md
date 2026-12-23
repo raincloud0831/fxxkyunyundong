@@ -9,7 +9,7 @@
 ## 本版本特性
 
 - **Rust 图形界面**：桌面外壳由 Rust（`tao` + `wry` / 系统 WebView2）实现，不再使用 PyQt6 图形运行时；复用现有 HTML/CSS/JS 界面，视觉与交互保持一致。
-- **轻量业务后端**：Python 业务层以独立 sidecar 运行，通过 stdio JSON-RPC 与 Rust 通信，不加载 PyQt6 / QtWebEngine，不监听网络端口。
+- **单 EXE 交付**：Python 业务后端在编译期内嵌进 Rust 主程序，对外只发布一个 `fxxkyunyundong.exe`；首次启动自动释放到本机数据目录中的 `runtime/` 后运行，无需相邻的 DLL、脚本或 sidecar 文件。业务后端通过 stdio JSON-RPC 与 Rust 通信，不加载 PyQt6 / QtWebEngine，不监听网络端口。
 - **设备激活**：启动自动读取设备标识生成机器码，按授权渠道获取的激活码离线校验；激活有效期 7 天，未激活时进入激活页。业务后端对每次调用再次校验激活状态。
 - **全局实名水印**：不改变原登录逻辑。登录或会话恢复成功后，自动从登录返回结果读取姓名、学号、学校、专业班级，并由 Rust 原生 Win32 分层透明窗口平铺显示在整个客户区；鼠标穿透，不依赖页面 DOM。
 - **“日志”标签页**：左侧“系统”分组下的“日志”页，支持立即刷新、清空显示、导出日志、打开日志目录，停留页面时每秒增量刷新 `logs/app.log`，与底部 CLI/运行日志控制台互不干扰。
@@ -17,18 +17,18 @@
 
 ## 打包版直接运行
 
-打包产物在 `release/`（二进制不入库，需本地构建或从发布页获取）：
+打包产物为单个 `release/fxxkyunyundong.exe`（约 32.2 MB，二进制不入库，需本地构建或从 Releases 获取）：
 
-1. 保持 `fxxkyunyundong.exe` 与 `fxxkyunyundong-backend.exe` 在同一目录，双击前者启动。
+1. 下载单个 `fxxkyunyundong.exe`，放到任意可写目录后双击启动；首次启动会自动释放内置业务后端，通常比后续启动多几秒。
 2. 首次启动显示激活页，复制自动生成的机器码，按授权渠道获取激活码后粘贴并激活。
 3. 进入原登录界面，按原有方式使用学号和密码登录；登录成功后界面自动显示实名水印。
 4. WebView2 运行时由 Windows 10/11 自带；如缺失，请安装 Microsoft Edge WebView2 Runtime。EXE 未做商业代码签名，SmartScreen 可能提示未知发布者。
 
 ### 体积与内存对比（本机实测）
 
-| 指标 | PyQt6 单文件版 | Rust GUI + sidecar |
+| 指标 | PyQt6 单文件版 | Rust 单 EXE 版 |
 | --- | --- | --- |
-| 磁盘占用 | 280.1 MB | 0.92 MB + 31.3 MB ≈ 32.2 MB（约 -88%） |
+| 磁盘占用 | 280.1 MB | **单个 EXE 32.2 MB**（Rust 宿主 0.92 MB + 内嵌业务后端 31.3 MB，约 -88%） |
 | 应用进程树私有内存 | 347.4 MB | 约 150.7 MB（约 -57%） |
 | 应用进程树工作集 | 495.7 MB | 约 440.3 MB（约 -11%，WebView2 共享页占比较高） |
 
@@ -36,10 +36,10 @@
 
 ```text
 gui/src/main.rs       tao 窗口、wry/WebView2 宿主、IPC 路由、外链/目录/剪贴板、WebView2 启动参数
-gui/src/backend.rs    启动 Python sidecar，NDJSON stdio RPC 与进程生命周期
+gui/src/backend.rs    内嵌业务后端、首次启动释放到数据目录，启动进程并管理 NDJSON stdio RPC
 gui/src/watermark.rs  Win32 分层透明水印窗口（GDI → 32 位 DIB → UpdateLayeredWindow）
 gui/src/bridge.js     注入页面，提供与原 window.pywebview.api 相同的接口形状
-backend_server.py     Python 业务 sidecar：激活门禁二次校验，调用原 bridge.Bridge 方法
+backend_server.py     Python 业务后端：激活门禁二次校验，调用原 bridge.Bridge 方法
 static/index.html     原有界面（含激活页、原登录页、日志标签页等）
 ```
 
@@ -56,15 +56,16 @@ python -m pip install -r requirements.txt pyinstaller
 powershell -ExecutionPolicy Bypass -File scripts\build_rust.ps1
 ```
 
-脚本先打包不含 PyQt6 的 Python 业务 sidecar，再执行 `cargo build --release`，最终把 `fxxkyunyundong.exe` 与 `fxxkyunyundong-backend.exe` 输出到 `release/`。
+脚本先打包不含 PyQt6 的 Python 业务后端并放入编译期嵌入目录，再执行 `cargo build --release`，最终只输出单文件 `release/fxxkyunyundong.exe`。
 
 开发模式可直接运行：
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_rust.ps1 -BackendOnly
 cargo run --manifest-path gui\Cargo.toml --release
 ```
 
-此时 Rust 会自动使用系统 Python 运行根目录的 `backend_server.py`。也可用环境变量 `FXXK_BACKEND_EXE` 指定 sidecar 路径。原 PyQt6 源码入口 `python fxxkyunyundong.py` 仍保留，作为回退版本。
+`-BackendOnly` 会先准备内嵌业务后端文件，之后可直接 `cargo run`。也可用环境变量 `FXXK_BACKEND_EXE` 指定外部后端路径用于调试。原 PyQt6 源码入口 `python fxxkyunyundong.py` 仍保留，作为回退版本。
 
 ## 运行数据
 
@@ -72,8 +73,9 @@ cargo run --manifest-path gui\Cargo.toml --release
 | --- | --- |
 | 打包版持久目录 | `%LOCALAPPDATA%\FxxkYunYundong\` |
 | 账号/激活/水印等数据 | `...\data\`（激活状态为 DPAPI 密文） |
-| 应用日志 | `...\logs\app.log`，sidecar 日志 `...\logs\rust-backend.log` |
+| 应用日志 | `...\logs\app.log`，业务后端日志 `...\logs\rust-backend.log` |
 | WebView2 数据与缓存 | `...\webview2\` |
+| 单 EXE 运行时释放的业务后端 | `...\runtime\fxxkyunyundong-backend-<摘要>.exe` |
 | 源码运行 | 项目根目录的 `data/`、`logs/` |
 
 可用环境变量 `FXXK_DATA_DIR` 重定向数据目录。请勿把 `data/`、`logs/` 或任何包含账号、实名信息、激活状态的内容提交到仓库或发给他人。
