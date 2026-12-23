@@ -1270,57 +1270,10 @@ body.dark .conn-dot:not(.on){background:var(--wb-orange)!important}
 
 </style>
 
-<style id="workbench-console">
-/* ── 底部 CLI / 运行日志 ── */
-:root{--console-height:190px}
-.screen{grid-template-rows:56px minmax(0,1fr) 0px!important}
-body.has-session:not(.login-view) .screen{grid-template-rows:56px minmax(0,1fr) var(--console-height)!important}
-body.console-collapsed{--console-height:38px!important}
-#console-panel{grid-column:1/-1;grid-row:3;display:none;flex-direction:column;min-width:0;min-height:0;background:#11151C;border-top:1px solid #303846;z-index:25;overflow:hidden}
-body.has-session:not(.login-view) #console-panel{display:flex}
-#console-bar{flex:0 0 38px;display:flex;align-items:center;gap:8px;min-width:0;padding:0 14px;background:#1A1F28;border-bottom:1px solid #2B3442;overflow-x:auto;scrollbar-width:none}
-#console-bar::-webkit-scrollbar{display:none}
-.console-tab{height:38px;border:0;border-bottom:2px solid transparent;background:transparent;color:#8D98A9;font:600 12px var(--font-ui);padding:0 8px;white-space:nowrap;cursor:pointer;flex:0 0 auto}
-.console-tab:hover{color:#E5E6EB}
-.console-tab.on{color:#78A9FF;border-bottom-color:#4080FF}
-#console-state{font-size:11px;color:#748093;margin-left:6px;white-space:nowrap;flex:0 0 auto}
-.console-bar-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex:0 0 auto}
-.console-btn{height:26px;border:1px solid #354050;border-radius:6px;background:#222933;color:#C9D2DF;font:11px var(--font-ui);padding:0 8px;white-space:nowrap;cursor:pointer}
-.console-btn:hover{border-color:#4080FF;color:#fff}
-#btn-cli-current{color:#8FB5FF;border-color:#36507A;background:#172438}
-#console-content{flex:1;min-height:0;overflow:hidden}
-.console-pane{height:100%;min-height:0;display:flex;flex-direction:column}
-.console-pane[hidden]{display:none!important}
-#console-panel [hidden]{display:none!important}
-#console-cli-pane{padding:6px 14px 8px 16px;gap:4px}
-#cli-output{flex:1;min-height:0;margin:0;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#D7DEE8;font-family:"Cascadia Mono","JetBrains Mono",Consolas,"Courier New",monospace;font-size:12px;line-height:1.55;scrollbar-width:thin;scrollbar-color:#4E5969 transparent}
-#cli-output::selection{background:#4080FF;color:#fff}
-.console-input-row{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-width:0}
-.console-prompt{font-family:Consolas,"Courier New",monospace;color:#78A9FF;font-size:14px;flex:0 0 auto}
-#cli-input{flex:1;height:30px;min-width:0;margin:0;padding:4px 9px!important;border:1px solid #3A4250!important;border-radius:6px!important;background:#161B23!important;color:#E5E6EB!important;font-family:Consolas,"Courier New",monospace;font-size:12px!important;box-shadow:none!important}
-#cli-input:focus{border-color:#4080FF!important;box-shadow:0 0 0 2px rgba(64,128,255,.18)!important}
-#cli-input::placeholder{color:#6B7688}
-.console-run{flex:0 0 auto;height:30px;padding:0 14px;border:1px solid #4080FF;border-radius:6px;background:#165DFF;color:#fff;font:600 12px var(--font-ui);cursor:pointer}
-.console-run:hover{background:#0E42D2}
-.console-run:disabled{opacity:.45;cursor:not-allowed}
-#console-log-pane{padding:6px 14px 8px}
-.console-log-tools{flex:0 0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
-.console-tool{height:26px;border:1px solid #354050;border-radius:6px;background:#222933;color:#C9D2DF;font:11px var(--font-ui);padding:0 9px;white-space:nowrap;cursor:pointer}
-.console-tool:hover{border-color:#4080FF;color:#fff}
-#console-panel .log-head{display:flex;justify-content:space-between;gap:10px;margin:0!important;color:#8F9AAB!important;font-size:11px;min-width:0}
-#console-panel .log-box{flex:1;min-height:0;max-height:none!important;margin:0!important;padding:6px 10px!important;border:1px solid #2B3442!important;border-radius:6px!important;background:#161B23!important;color:#D7DEE8!important;font-family:Consolas,"Courier New",monospace;font-size:12px!important;line-height:1.55!important;white-space:pre-wrap;word-break:break-all;overflow:auto}
-body.console-collapsed #console-content{display:none}
-body.console-collapsed #console-state,body.console-collapsed #btn-cli-current,body.console-collapsed #btn-console-clear,body.console-collapsed #btn-console-export{display:none}
-@media (max-width:1000px){
-  body.has-session:not(.login-view){--console-height:170px}
-  #console-bar{gap:4px;padding:0 10px}
-}
-</style>
   <style id="global-font-unify">
 html,body,html body *,body.app-mode *,body.dark *{font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif!important}
 body *:before,body *:after{ font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif!important }
 button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,.lnk{font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif!important}
-#cli-output,#cli-input,#console-panel .log-box,.console-prompt{font-family:"Cascadia Mono","JetBrains Mono",Consolas,"Courier New",monospace!important}
 
 /* ── 设备激活门禁（独立全屏层，激活前覆盖全部业务界面） ── */
 body.ag-locked .stage{filter:none}
@@ -1813,7 +1766,6 @@ body.ag-locked .stage{filter:none}
           <button class="m-btn sm gold" id="btn-repo-copy">复制地址</button>
           <button class="m-btn sm gold" id="btn-issues">提 Issue</button>
           </div>
-          <button class="lnk" id="btn-agreement" type="button">使用提示</button>
           </section>
           </div>
         </div>
@@ -1886,39 +1838,6 @@ body.ag-locked .stage{filter:none}
       </div>
 
 
-      <!-- 底部 CLI / 运行日志 -->
-      <section id="console-panel" aria-label="命令行与运行日志">
-        <div id="console-bar">
-          <button type="button" class="console-tab on" data-console-tab="cli">CLI</button>
-          <button type="button" class="console-tab" data-console-tab="logs">运行日志</button>
-          <span id="console-state">就绪</span>
-          <div class="console-bar-actions">
-            <button type="button" class="console-btn" id="btn-cli-current" title="把当前登录账号同步为 CLI 会话">用当前账号</button>
-            <button type="button" class="console-btn" id="btn-console-clear" title="清空当前面板显示，不改动磁盘日志">清空</button>
-            <button type="button" class="console-btn" id="btn-console-export">导出</button>
-            <button type="button" class="console-btn" id="btn-console-toggle" title="收起或展开">收起</button>
-          </div>
-        </div>
-        <div id="console-content">
-          <div class="console-pane" id="console-cli-pane">
-            <pre id="cli-output" class="console-output"></pre>
-            <div class="console-input-row">
-              <span class="console-prompt" aria-hidden="true">❯</span>
-              <input id="cli-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入 help 查看命令，例如 records / export / run --distance 1200 --fast">
-              <button type="button" id="btn-cli-run" class="console-run">运行</button>
-            </div>
-          </div>
-          <div class="console-pane" id="console-log-pane" hidden="">
-            <div class="console-log-tools">
-              <button type="button" class="console-tool" id="btn-log-load">刷新最近 200 行</button>
-              <button type="button" class="console-tool" id="btn-log-open">打开日志目录</button>
-              <div class="log-head" id="log-head" hidden=""><span id="log-file">—</span><span id="log-size">—</span></div>
-            </div>
-            <div class="log-box" id="log-box" hidden=""></div>
-          </div>
-        </div>
-      </section>
-
       <!-- 同设备登录（真机接管） -->
       <div class="tk-sheet" id="tk-sheet">
         <div class="tk-bar"><b id="tk-title">同设备登录</b><button class="tk-x" id="tk-close" type="button">×</button></div>
@@ -1926,23 +1845,6 @@ body.ag-locked .stage{filter:none}
         <div class="tk-foot" id="tk-foot"></div>
       </div>
 
-
-      <div class="agree-mask" id="agree-mask" hidden>
-        <div class="agree-box">
-          <h3>使用提示</h3>
-          <div class="agree-body">
-            <p>欢迎使用「fxxkyunyundong」。使用前请先了解：</p>
-            <ol>
-              <li>本项目是第三方开源工具，与云运动平台及各学校官方无关，按 GPL-3.0 开源、不附带任何担保。</li>
-              <li>软件会在本机生成并提交跑步数据，使用前请自行确认符合学校规定，风险自负。</li>
-              <li>账号、密码、人脸照片等数据只保存在本机，不会上传到第三方服务器。</li>
-              <li>因使用本软件产生的一切后果由使用者自行承担。</li>
-            </ol>
-          </div>
-          <button class="m-btn" id="btn-agree" type="button">我已了解</button>
-          <p class="agree-note">点击即表示你已阅读以上提示。</p>
-        </div>
-      </div>
 
       <!-- 设备激活门禁：未激活 / 激活过期时覆盖全部业务界面 -->
       <div class="ag-gate" id="ag-gate" role="dialog" aria-modal="true" aria-labelledby="ag-title">
@@ -4630,72 +4532,7 @@ async function ensurePaths(){
   try{pathsCache=await call('paths');}catch(e){pathsCache=null;}
   return pathsCache;
 }
-$('btn-log-open').addEventListener('click',async()=>{
-  const p=await ensurePaths();
-  openPath((p&&p.logs)||lastLogDir);
-});
-let logTailBusy=false,logTailQueued=false,logTailQueuedQuiet=true;
-let logTailOffset=null,logTailFileId='',logTailLines=[];
-const LOG_TAIL_MAX_LINES=5000;
-async function loadLogTail(options={}){
-  const box=$('log-box'),head=$('log-head');
-  if(!box)return;
-  const quiet=!!options.quiet;
-  if(logTailBusy){
-    logTailQueued=true;
-    logTailQueuedQuiet=logTailQueuedQuiet&&quiet;
-    return;
-  }
-  logTailBusy=true;
-  const stick=quiet&&(box.scrollTop+box.clientHeight>=box.scrollHeight-16);
-  const incremental=quiet&&logTailOffset!==null;
-  const sentOffset=logTailOffset;
-  if(!quiet){
-    logTailOffset=null;logTailFileId='';
-    box.hidden=false;box.textContent='读取中…';head.hidden=true;
-  }
-  try{
-    const req={lines:200};
-    if(incremental){
-      req.offset=sentOffset;
-      if(logTailFileId)req.id=logTailFileId;
-    }
-    const d=await call('logs_tail',req);
-    const lines=Array.isArray(d&&d.lines)?d.lines:[];
-    const serverOffset=Number(d&&d.offset);
-    const fileId=String((d&&d.id)||'');
-    const reset=!incremental||!!(d&&d.reset)||(!!fileId&&!!logTailFileId&&fileId!==logTailFileId);
-    if(reset){
-      logTailLines=lines.slice(-LOG_TAIL_MAX_LINES);
-    }else if(lines.length){
-      logTailLines=logTailLines.concat(lines).slice(-LOG_TAIL_MAX_LINES);
-    }
-    box.hidden=false;
-    box.textContent=logTailLines.length?logTailLines.join('\n'):((d&&d.message)||'（日志是空的）');
-    head.hidden=false;
-    $('log-file').textContent=(d&&d.file)||'logs/app.log';
-    $('log-size').textContent=((d&&d.total)?Math.round(d.total/1024)+' KB':'0 KB');
-    if(d&&d.file&&d.offset!=null&&Number.isFinite(serverOffset)){
-      logTailOffset=serverOffset;logTailFileId=fileId;
-    }else{
-      logTailOffset=null;logTailFileId='';
-    }
-    if(!quiet||stick)box.scrollTop=box.scrollHeight;
-    if(d&&d.dir)lastLogDir=d.dir;
-  }catch(e){
-    if(!quiet)box.textContent='读取失败：'+e.message;
-  }finally{
-    logTailBusy=false;
-    if(logTailQueued){
-      const nextQuiet=logTailQueuedQuiet;
-      logTailQueued=false;logTailQueuedQuiet=true;
-      loadLogTail({quiet:nextQuiet});
-    }
-  }
-}
-$('btn-log-load').addEventListener('click',()=>loadLogTail());
-
-/* ── 左侧「日志」标签页：复用 logs_tail / save_console_text / paths，独立 DOM 与游标，避免和底部控制台互相覆盖 ── */
+/* ── 左侧「日志」标签页：复用 logs_tail / save_console_text / paths ── */
 let pageLogBusy=false,pageLogQueued=false,pageLogQueuedQuiet=true;
 let pageLogOffset=null,pageLogFileId='',pageLogLines=[],pageLogEpoch=0,pageLogCleared=false,pageLogTimer=null;
 const PAGE_LOG_MAX_LINES=5000;
@@ -4805,227 +4642,6 @@ function initLogsPage(){
 }
 initLogsPage();
 
-/* ── 底部 CLI / 运行日志 ── */
-const CONSOLE_COLLAPSED_KEY='fxxkyunyundong_console_collapsed';
-const consoleState={tab:'cli',busy:false,history:[],pos:0};
-const CLI_HELP=[
-  '可用命令：',
-  '  schools [--find 关键词]',
-  '  login --user 学号 --password 密码 [--school-code 编码]',
-  '  login --user 学号 --token 令牌 --uuid 64位设备号 --device-name 机型',
-  '  run --distance 米 [--ra-name 跑区] [--fast] [--face auto|照片路径]',
-  '  opts',
-  '  records',
-  '  export [--format csv|json] [--out 目录]',
-  '  use-current   把当前界面登录态写入 CLI 会话',
-  '  clear         清空 CLI 输出',
-  '  help          显示本帮助',
-  '',
-  'CLI 使用独立的 data/cli_session.json；点上方「用当前账号」可同步当前登录态。',
-  '命令在隐藏的子进程中执行，不会弹出 Windows 终端窗口。'
-].join('\n');
-function cliMask(line){
-  return String(line||'')
-    .replace(/(--password(?:\s+|=))("[^"]*"|'[^']*'|\S+)/gi,'$1***')
-    .replace(/(--token(?:\s+|=))("[^"]*"|'[^']*'|\S+)/gi,'$1***');
-}
-function cliOutputText(){
-  const box=$('cli-output');
-  return box?(box.textContent||''):'';
-}
-function cliAppend(text){
-  const box=$('cli-output');
-  if(!box)return;
-  box.textContent+=(text||'');
-  box.scrollTop=box.scrollHeight;
-}
-function cliResetWelcome(){
-  const box=$('cli-output');
-  if(!box)return;
-  box.textContent='fxxkyunyundong · 本地 CLI 控制台\n命令在隐藏的子进程中执行，不会弹出 Windows 终端窗口。\nCLI 使用独立的 data/cli_session.json；可点上方「用当前账号」同步当前登录态。\n输入 help 查看命令。\n\n';
-  box.scrollTop=box.scrollHeight;
-}
-function cliSetBusy(busy,label){
-  consoleState.busy=!!busy;
-  const inp=$('cli-input'),btn=$('btn-cli-run'),st=$('console-state');
-  if(inp)inp.disabled=!!busy;
-  if(btn)btn.disabled=!!busy;
-  if(st)st.textContent=label||(busy?'运行中…':'就绪');
-}
-function cliAddHistory(line){
-  if(/--(?:password|token)/i.test(line))return;
-  if(consoleState.history[consoleState.history.length-1]!==line)consoleState.history.push(line);
-  if(consoleState.history.length>100)consoleState.history.shift();
-  consoleState.pos=consoleState.history.length;
-}
-async function syncCurrentCli(){
-  if(!session){cliAppend('当前未登录，无法同步账号。\n');return;}
-  try{
-    const r=await call('cli_use_current',{
-      user:session.user,
-      school_code:session.school_code,
-      uuid:session.uuid,
-      device_name:session.device_name,
-      token:session.token,
-      run_areas:(session.run_areas||[]).map(a=>typeof a==='string'?a:((a&&(a.raName||a.name))||''))
-    });
-    cliAppend(`\n[CLI] 已同步当前账号：${(r&&r.user)||session.user}\n`);
-    const st=$('console-state');
-    if(st)st.textContent='CLI 账号已同步';
-  }catch(e){
-    cliAppend(`\n[CLI] 同步失败：${e.message}\n`);
-    const st=$('console-state');
-    if(st)st.textContent='同步失败';
-  }
-}
-async function runCliLine(){
-  if(consoleState.busy)return;
-  const inp=$('cli-input');
-  if(!inp)return;
-  const line=inp.value.trim();
-  if(!line)return;
-  inp.value='';
-  const lower=line.toLowerCase();
-  if(lower==='clear'){cliResetWelcome();return;}
-  if(lower==='help'||lower==='?'){cliAppend(CLI_HELP+'\n');return;}
-  if(lower==='use-current'){
-    cliAppend(`\n❯ ${line}\n`);
-    await syncCurrentCli();
-    return;
-  }
-  cliAddHistory(line);
-  const box=$('cli-output');
-  if(!box)return;
-  const base=(box.textContent||'').replace(/\s+$/,'')+'\n❯ '+cliMask(line)+'\n';
-  box.textContent=base;
-  box.scrollTop=box.scrollHeight;
-  cliSetBusy(true,'运行中…');
-  let last='';
-  try{
-    const r=await call('cli_exec',{line});
-    if(!r||!r.job_id)throw Error('CLI 没有返回任务号');
-    while(true){
-      await new Promise(resolve=>setTimeout(resolve,350));
-      const p=await call('cli_poll',{job_id:r.job_id});
-      const now=String((p&&p.output)||'');
-      if(now!==last){
-        last=now;
-        box.textContent=base+last;
-        box.scrollTop=box.scrollHeight;
-      }
-      if(p&&p.done){
-        let tail='';
-        if(p.truncated)tail+='\n[输出过长，已截断]';
-        tail+=(p.code===0?'\n[完成]\n':`\n[退出码 ${p.code}]\n`);
-        box.textContent=(base+last).replace(/\s+$/,'')+tail;
-        box.scrollTop=box.scrollHeight;
-        cliSetBusy(false,p.code===0?'完成':'失败');
-        break;
-      }
-    }
-  }catch(e){
-    box.textContent=(base+last).replace(/\s+$/,'')+`\n[错误] ${e.message}\n`;
-    box.scrollTop=box.scrollHeight;
-    cliSetBusy(false,'错误');
-  }
-}
-function setConsoleCollapsed(collapsed,persist=true){
-  document.body.classList.toggle('console-collapsed',!!collapsed);
-  if(persist){try{localStorage.setItem(CONSOLE_COLLAPSED_KEY,collapsed?'1':'0');}catch(e){}}
-  const btn=$('btn-console-toggle');
-  if(btn)btn.textContent=collapsed?'展开':'收起';
-}
-function switchConsoleTab(tab,options={}){
-  consoleState.tab=tab==='logs'?'logs':'cli';
-  document.querySelectorAll('.console-tab').forEach(b=>b.classList.toggle('on',b.dataset.consoleTab===consoleState.tab));
-  const cli=$('console-cli-pane'),logs=$('console-log-pane'),cur=$('btn-cli-current');
-  if(cli)cli.hidden=consoleState.tab!=='cli';
-  if(logs)logs.hidden=consoleState.tab!=='logs';
-  if(cur)cur.hidden=consoleState.tab!=='cli';
-  if(document.body.classList.contains('console-collapsed'))setConsoleCollapsed(false,options.persist!==false);
-  if(consoleState.tab==='logs'){
-    loadLogTail({quiet:!!options.quiet});
-  }
-}
-let runOutputTimer=null;
-function beginRunOutputPanel(){
-  switchConsoleTab('logs',{persist:false,quiet:true});
-  if(runOutputTimer)clearInterval(runOutputTimer);
-  runOutputTimer=setInterval(()=>{
-    if(consoleState.tab==='logs'&&!document.body.classList.contains('console-collapsed')){
-      loadLogTail({quiet:true});
-    }
-  },2000);
-}
-function finishRunOutputPanel(){
-  if(runOutputTimer){clearInterval(runOutputTimer);runOutputTimer=null;}
-  if(consoleState.tab==='logs'&&!document.body.classList.contains('console-collapsed')){
-    loadLogTail({quiet:true});
-  }
-}
-function initConsole(){
-  if(!$('console-panel'))return;
-  cliResetWelcome();
-  let collapsed=false;
-  try{collapsed=localStorage.getItem(CONSOLE_COLLAPSED_KEY)==='1';}catch(e){}
-  setConsoleCollapsed(collapsed);
-  document.querySelectorAll('.console-tab').forEach(b=>{
-    b.addEventListener('click',()=>switchConsoleTab(b.dataset.consoleTab||'cli'));
-  });
-  const run=$('btn-cli-run');if(run)run.addEventListener('click',runCliLine);
-  const inp=$('cli-input');
-  if(inp){
-    inp.addEventListener('keydown',e=>{
-      if(e.key==='Enter'){e.preventDefault();runCliLine();}
-      else if(e.key==='ArrowUp'){
-        if(!consoleState.history.length)return;
-        if(consoleState.pos>0)consoleState.pos--;
-        inp.value=consoleState.history[consoleState.pos]||'';
-        e.preventDefault();
-      }else if(e.key==='ArrowDown'){
-        if(consoleState.pos<consoleState.history.length-1)consoleState.pos++;
-        else consoleState.pos=consoleState.history.length;
-        inp.value=consoleState.history[consoleState.pos]||'';
-        e.preventDefault();
-      }
-    });
-  }
-  const cur=$('btn-cli-current');if(cur)cur.addEventListener('click',syncCurrentCli);
-  const toggle=$('btn-console-toggle');
-  if(toggle)toggle.addEventListener('click',()=>setConsoleCollapsed(!document.body.classList.contains('console-collapsed')));
-  const clear=$('btn-console-clear');
-  if(clear)clear.addEventListener('click',()=>{
-    if(consoleState.tab==='logs'){
-      const box=$('log-box');if(box)box.textContent='';
-      const head=$('log-head');if(head)head.hidden=true;
-      logTailLines=[];logTailOffset=null;logTailFileId='';
-      const st=$('console-state');if(st)st.textContent='已清空显示';
-    }else{
-      cliResetWelcome();
-      const st=$('console-state');if(st)st.textContent='就绪';
-    }
-  });
-  const exportBtn=$('btn-console-export');
-  if(exportBtn)exportBtn.addEventListener('click',async()=>{
-    const tab=consoleState.tab;
-    const text=tab==='logs'?((($('log-box')||{}).textContent)||''):cliOutputText();
-    if(!text.trim()){
-      const st=$('console-state');if(st)st.textContent='没有可导出内容';
-      return;
-    }
-    try{
-      const r=await call('save_console_text',{text,kind:tab==='logs'?'logs':'cli'});
-      const st=$('console-state');
-      if(st){st.textContent='已导出：'+((r&&r.name)||'日志文件');st.title=(r&&r.path)||'';}
-      if(tab==='cli')cliAppend(`\n[导出] ${(r&&r.path)||''}\n`);
-    }catch(e){
-      const st=$('console-state');if(st)st.textContent='导出失败';
-      if(tab==='cli')cliAppend(`\n[导出失败] ${e.message}\n`);
-    }
-  });
-}
-initConsole();
-
 $('btn-export').addEventListener('click',async()=>{
   if(!session)return;
   const note=$('rec-note');note.className='task-note';note.textContent='导出中…';
@@ -5064,19 +4680,10 @@ if(window.matchMedia){
 }
 applyTheme();
 
-/* ── 使用提示：首次打开确认 ── */
-const AGREE_KEY='fxxkyunyundong_notice_v1';
-function agreementAccepted(){try{return localStorage.getItem(AGREE_KEY)==='1';}catch(e){return false;}}
-function showAgreement(){const m=$('agree-mask');if(m)m.hidden=false;}
+/* ── 启动不再弹出使用提示；激活成功或已激活时直接进入登录页 ── */
+function agreementAccepted(){return true;}
+function showAgreement(){const m=$('agree-mask');if(m)m.hidden=true;}
 function hideAgreement(){const m=$('agree-mask');if(m)m.hidden=true;}
-$('btn-agree').addEventListener('click',()=>{
-  try{localStorage.setItem(AGREE_KEY,'1');}catch(e){}
-  hideAgreement();
-  // 协议没同意前不启动业务；同意时如果桥已就绪就立刻初始化
-  if(bridgeApi())boot();
-});
-$('btn-agreement').addEventListener('click',showAgreement);
-if(!agreementAccepted())showAgreement();
 
 /* ── 设备激活：本机机器码、加群获取、离线验签；实名水印信息由原登录结果自动获取 ── */
 function agSetError(msg){
@@ -5166,7 +4773,6 @@ async function agActivate(){
     licenseState=st;
     if(codeEl)codeEl.value='';
     agHideGate();
-    if(!agreementAccepted())showAgreement();
     boot();
   }catch(e){
     agSetError((e&&e.message)||'激活失败，请稍后重试');
@@ -5232,7 +4838,6 @@ async function init(){
 function boot(){
   if(fxxkyunyundongBooted)return;
   if(!licenseState||!licenseState.activated)return;
-  if(!agreementAccepted()){showAgreement();return;}
   fxxkyunyundongBooted=true;init();
 }
 document.addEventListener('pywebviewready',function(ev){

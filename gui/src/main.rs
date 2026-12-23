@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
-mod watermark;
 
 use std::borrow::Cow;
 use std::env;
@@ -11,13 +10,12 @@ use std::ptr::null_mut;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::platform::windows::WindowExtWindows;
 use tao::window::WindowBuilder;
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
 use windows_sys::Win32::System::DataExchange::{
@@ -31,7 +29,6 @@ use wry::http::{Request, Response};
 use wry::WebViewBuilder;
 
 use backend::{app_data_root, Backend};
-use watermark::WatermarkOverlay;
 
 const INDEX_HTML: &[u8] = include_bytes!("../../static/index.html");
 const BRIDGE_JS: &str = include_str!("bridge.js");
@@ -363,14 +360,12 @@ fn main() {
         }
     };
 
-    let owner_hwnd = window.hwnd();
-    let mut overlay = WatermarkOverlay::new(owner_hwnd);
-    let mut current_lines = profile_lines(&data_root);
-    let mut last_profile_check = Instant::now() - Duration::from_secs(2);
+    let mut last_sent_lines: Option<[String; 3]> = None;
+    let mut tick_count: u64 = 0;
 
     let tick_proxy = proxy.clone();
     thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(70));
+        thread::sleep(Duration::from_millis(400));
         if tick_proxy.send_event(UserEvent::Tick).is_err() {
             break;
         }
@@ -391,15 +386,17 @@ fn main() {
                 activated.store(false, Ordering::Relaxed);
             }
             Event::UserEvent(UserEvent::Tick) => {
-                if last_profile_check.elapsed() >= Duration::from_millis(450) {
-                    last_profile_check = Instant::now();
-                    let latest = profile_lines(&data_root);
-                    if latest != current_lines {
-                        current_lines = latest;
+                tick_count = tick_count.wrapping_add(1);
+                let latest = profile_lines(&data_root);
+                let changed = last_sent_lines.as_ref() != Some(&latest);
+                if changed || tick_count % 4 == 0 {
+                    if let Ok(encoded) = serde_json::to_string(&latest) {
+                        let js = format!(
+                            "window.__fxxkSetWatermark && window.__fxxkSetWatermark({encoded});"
+                        );
+                        let _ = webview.evaluate_script(&js);
                     }
-                }
-                if let Some(wm) = overlay.as_mut() {
-                    wm.update(&current_lines);
+                    last_sent_lines = Some(latest);
                 }
             }
             Event::WindowEvent {
@@ -407,7 +404,6 @@ fn main() {
                 ..
             } => {
                 backend.shutdown();
-                overlay = None;
                 *control_flow = ControlFlow::Exit;
             }
             _ => {}
