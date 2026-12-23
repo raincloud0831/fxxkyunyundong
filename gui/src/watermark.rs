@@ -16,11 +16,13 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IsIconic, IsWindowVisible,
-    HWND_TOP, RegisterClassExW, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    UpdateLayeredWindow, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSEXW, WS_EX_LAYERED,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IsIconic,
+    IsWindowVisible, HWND_TOP, MA_NOACTIVATE, RegisterClassExW, SetWindowPos, ShowWindow,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, UpdateLayeredWindow, HTTRANSPARENT, SW_HIDE,
+    SW_SHOWNOACTIVATE, ULW_ALPHA, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -32,6 +34,13 @@ unsafe extern "system" fn overlay_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // 水印层必须完全穿透鼠标：命中测试直接返回 HTTRANSPARENT，且不允许被鼠标激活。
+    if msg == WM_NCHITTEST {
+        return HTTRANSPARENT as LRESULT;
+    }
+    if msg == WM_MOUSEACTIVATE {
+        return MA_NOACTIVATE as LRESULT;
+    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
@@ -105,6 +114,8 @@ impl WatermarkOverlay {
             if hwnd.is_null() {
                 return None;
             }
+            // 禁用覆盖窗的输入能力，确保所有点击/滚轮都落到下层 WebView2；窗口仍可正常显示与更新。
+            let _ = EnableWindow(hwnd, 0);
             Some(Self {
                 hwnd,
                 owner,

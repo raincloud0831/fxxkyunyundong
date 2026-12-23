@@ -5125,8 +5125,6 @@ function agShowGate(){
   const gate=$('ag-gate');if(!gate)return;
   gate.hidden=false;
   document.body.classList.add('ag-locked');
-  const stage=document.querySelector('.stage');
-  if(stage){stage.setAttribute('aria-hidden','true');stage.inert=true;}
 }
 function agHideGate(){
   const gate=$('ag-gate');if(!gate)return;
