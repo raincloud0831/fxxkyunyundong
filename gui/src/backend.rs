@@ -32,15 +32,17 @@ pub fn app_data_root() -> PathBuf {
             return PathBuf::from(raw);
         }
     }
-    let base = env::var("LOCALAPPDATA").unwrap_or_else(|_| {
-        let home = env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
-        format!("{home}\\AppData\\Local")
-    });
-    PathBuf::from(base).join("FxxkYunYundong")
+    // 便携模式：与 Python 版目录结构一致，data/ 与 logs/ 位于 EXE 所在目录。
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return dir.to_path_buf();
+        }
+    }
+    PathBuf::from(".")
 }
 
 fn ensure_embedded_backend() -> Result<PathBuf, String> {
-    let runtime = app_data_root().join("runtime");
+    let runtime = app_data_root().join("data").join("runtime");
     fs::create_dir_all(&runtime)
         .map_err(|e| format!("无法创建运行时目录 {}：{e}", runtime.display()))?;
     let digest = fnv1a64(EMBEDDED_BACKEND);
@@ -88,7 +90,8 @@ pub struct Backend {
 impl Backend {
     pub fn start(proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
         let (program, args) = backend_command()?;
-        let logs = app_data_root().join("logs");
+        let app_root = app_data_root();
+        let logs = app_root.join("logs");
         let _ = fs::create_dir_all(&logs);
         let log_path = logs.join("rust-backend.log");
         let log_file = OpenOptions::new()
@@ -106,6 +109,7 @@ impl Backend {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
+                .env("FXXK_DATA_DIR", &app_root)
                 .env("PYTHONUTF8", "1")
                 .env("PYTHONUNBUFFERED", "1")
                 .env("PYTHONIOENCODING", "utf-8");

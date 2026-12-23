@@ -9,7 +9,7 @@
 ## 本版本特性
 
 - **Rust 图形界面**：桌面外壳由 Rust（`tao` + `wry` / 系统 WebView2）实现，不再使用 PyQt6 图形运行时；复用现有 HTML/CSS/JS 界面，视觉与交互保持一致。
-- **单 EXE 交付**：Python 业务后端在编译期内嵌进 Rust 主程序，对外只发布一个 `fxxkyunyundong.exe`；首次启动自动释放到本机数据目录中的 `runtime/` 后运行，无需相邻的 DLL、脚本或 sidecar 文件。业务后端通过 stdio JSON-RPC 与 Rust 通信，不加载 PyQt6 / QtWebEngine，不监听网络端口。
+- **单 EXE 交付**：Python 业务后端在编译期内嵌进 Rust 主程序，对外只发布一个 `fxxkyunyundong.exe`；首次启动自动释放到 EXE 同目录的 `data\runtime\` 后运行，无需相邻的 DLL、脚本或 sidecar 文件。业务后端通过 stdio JSON-RPC 与 Rust 通信，不加载 PyQt6 / QtWebEngine，不监听网络端口。
 - **设备激活**：启动自动读取设备标识生成机器码，按授权渠道获取的激活码离线校验；激活有效期 7 天，未激活时进入激活页。业务后端对每次调用再次校验激活状态。
 - **全局实名水印**：不改变原登录逻辑。登录或会话恢复成功后，自动从登录返回结果读取姓名、学号、学校、专业班级，由 Rust 注入固定全屏透明水印层（`pointer-events:none`）平铺显示在整个界面；不创建原生覆盖窗口，不会拦截鼠标或键盘。
 - **“日志”标签页**：左侧“系统”分组下的“日志”页是唯一日志界面，支持立即刷新、清空显示、导出日志、打开日志目录，停留页面时每秒增量刷新 `logs/app.log`；界面下方不再有 CLI / 运行日志控制台。
@@ -70,14 +70,14 @@ cargo run --manifest-path gui\Cargo.toml --release
 
 | 场景 | 位置 |
 | --- | --- |
-| 打包版持久目录 | `%LOCALAPPDATA%\FxxkYunYundong\` |
-| 账号/激活/水印等数据 | `...\data\`（激活状态为 DPAPI 密文） |
-| 应用日志 | `...\logs\app.log`，业务后端日志 `...\logs\rust-backend.log` |
-| WebView2 数据与缓存 | `...\webview2\` |
-| 单 EXE 运行时释放的业务后端 | `...\runtime\fxxkyunyundong-backend-<摘要>.exe` |
-| 源码运行 | 项目根目录的 `data/`、`logs/` |
+| 单 EXE 数据根目录 | EXE 所在目录（默认即当前所在目录，便携模式） |
+| 账号/激活/水印等数据 | `data\`（激活状态为 DPAPI 密文，与 Python 版目录结构一致） |
+| WebView2 数据与缓存 | `data\storage\` |
+| 单 EXE 运行时释放的业务后端 | `data\runtime\fxxkyunyundong-backend-<摘要>.exe` |
+| 应用日志 | `logs\app.log`，业务后端日志 `logs\rust-backend.log` |
+| 源码运行 | 项目根目录的 `data/`、`logs/`（与单 EXE 布局一致） |
 
-可用环境变量 `FXXK_DATA_DIR` 重定向数据目录。请勿把 `data/`、`logs/` 或任何包含账号、实名信息、激活状态的内容提交到仓库或发给他人。
+默认数据保存在 EXE 同目录的 `data\` 与 `logs\`，因此请把单 EXE 放在可写目录，不要放在 `C:\Program Files` 等普通用户无写权限的位置。可用环境变量 `FXXK_DATA_DIR` 重定向数据根目录。请勿把 `data/`、`logs/` 或任何包含账号、实名信息、激活状态的内容提交到仓库或发给他人。
 
 ## 原项目使用流程
 

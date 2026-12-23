@@ -313,7 +313,7 @@ fn main() {
     };
 
     let data_root = app_data_root();
-    let webview_data_dir = data_root.join("webview2");
+    let webview_data_dir = data_root.join("data").join("storage");
     let _ = fs::create_dir_all(&webview_data_dir);
     let mut web_context = wry::WebContext::new(Some(webview_data_dir));
     let mut builder = WebViewBuilder::with_web_context(&mut web_context)
