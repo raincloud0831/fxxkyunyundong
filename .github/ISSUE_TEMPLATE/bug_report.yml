@@ -1,5 +1,5 @@
 name: 🐛 Bug 报告
-description: 程序报错、闪退、功能不正常
+description: 程序报错、闪退、功能异常或界面显示不正确
 title: "[Bug] "
 labels: ["bug"]
 body:
@@ -7,36 +7,51 @@ body:
     attributes:
       value: |
         提交前请先确认：
-        1. 用的是**最新发行包**（[Releases](https://github.com/raincloud0831/fxxkyunyundong/releases)）；
-        2. 已经翻过 README 的「常见问题」；
-        3. 日志里没有明显的网络/校园网问题。
+
+        1. 使用的是**最新发行版**（[Releases](https://github.com/raincloud0831/fxxkyunyundong/releases)，当前版本 v3.1.0）；
+        2. 已阅读 [README](https://github.com/raincloud0831/fxxkyunyundong#readme) 中的使用说明；
+        3. 问题不是校园网/平台维护或账号本身导致（可先换网络或重新登录验证）。
+
+        日志、截图中的 **token、学号、姓名、学校班级、设备机器码** 等个人信息请务必打码或删除。
 
   - type: input
     id: version
     attributes:
       label: 版本号
-      description: 发行包文件名里的版本，或界面「设置 → 关于」里显示的 vX.Y
-      placeholder: "例如 v1.2"
+      description: 窗口标题 `fxxkyunyundong · X.Y`，或 Release 标签 / 文件名中的版本
+      placeholder: "例如 v3.1.0"
     validations:
       required: true
 
   - type: dropdown
     id: install
     attributes:
-      label: 你是怎么运行的
+      label: 运行方式
       options:
-        - 下载 Releases 里的 fxxkyunyundong-X.Y.zip，双击 一键运行.bat
-        - 从源码跑（python fxxkyunyundong.py）
-        - 自己打的包（Nuitka / 其他）
+        - 从 Releases 下载 fxxkyunyundong.exe 直接运行
+        - 自行从源码构建（scripts\build_rust.ps1 或 cargo build --release）
+        - 其他（请在补充中说明）
     validations:
       required: true
 
   - type: input
-    id: os
+    id: env
     attributes:
-      label: 系统与 Python
-      description: Windows 版本 + 是否用了自带环境
-      placeholder: "Windows 11 23H2 · 用的是脚本自带的 Python 3.11"
+      label: 系统环境
+      description: Windows 版本 + WebView2 是否正常（Windows 10/11 一般自带）
+      placeholder: "例如：Windows 11 23H2 · WebView2 正常"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: activated
+    attributes:
+      label: 当前激活状态
+      description: 仅用于判断是否受未激活限制影响
+      options:
+        - 未激活
+        - 已激活
+        - 不确定
     validations:
       required: true
 
@@ -46,14 +61,17 @@ body:
       label: 出问题的功能
       multiple: true
       options:
-        - 安装 / 启动 / 一键运行.bat
-        - 登录与会话（学号密码、设备 ID、同设备接管）
-        - 跑步提交（快速 / 慢速 / 日志）
-        - 人脸方案（新建、切换、加照片、抽查）
-        - 记录列表 / 记录详情 / 轨迹地图
-        - 轨迹绘制 / 跑区保存
+        - 启动 / 窗口 / WebView2 / 实名水印
+        - 激活弹窗 / 激活码 / 未激活限制
+        - 登录与会话（账号密码、token 接管、自动重登）
+        - 同设备登录（adb / logcat 抓取 token）
+        - 跑步工作台（开始/停止、快速/慢速任务、进度）
+        - 轨迹绘制 / 保存 / 勾选 / 起点与拟真风格
+        - 人脸方案（新建、切换、质检、轮换）
+        - 运动记录 / 记录详情 / 真机回放
         - 导出（CSV / JSON）
-        - 界面（主题、液态玻璃、热刷新）
+        - 日志页 / 日志文件
+        - 界面显示或交互异常
         - 其他
     validations:
       required: true
@@ -64,9 +82,9 @@ body:
       label: 复现步骤
       description: 尽量写成 1、2、3，能稳定复现最好
       placeholder: |
-        1. 打开客户端，登录
-        2. 进入「跑步参数」或「轨迹绘制」
-        3. 点击开始后出现…
+        1. 打开客户端并登录
+        2. 进入「轨迹绘制」或「跑步」
+        3. 点击…后出现…
     validations:
       required: true
 
@@ -81,7 +99,7 @@ body:
     id: actual
     attributes:
       label: 实际结果
-      description: 报错原文可以直接贴；闪退请说明点了哪个按钮
+      description: 报错原文或弹窗提示可直接贴；闪退请说明操作到哪一步、之后能否重新打开
     validations:
       required: true
 
@@ -90,7 +108,8 @@ body:
     attributes:
       label: 日志片段
       description: |
-        `logs/app.log` 末尾 30~50 行即可。**提交前请删掉 token、学号、姓名、设备 ID 等个人信息。**
+        `data/logs/app.log` 末尾 30~50 行即可（默认在 EXE 同目录，若设置了 `FXXK_DATA_DIR` 则在对应目录下）。
+        **提交前请删掉 token、学号、姓名、设备 ID / 机器码等个人信息。**
       render: text
     validations:
       required: false
@@ -99,7 +118,7 @@ body:
     id: extra
     attributes:
       label: 截图 / 其他补充
-      description: 可以直接拖图片进来
+      description: 可以直接拖图片进来；涉及个人信息的区域请打码
     validations:
       required: false
 
@@ -108,7 +127,7 @@ body:
     attributes:
       label: 确认
       options:
-        - label: 我已经把日志里的 token / 学号 / 姓名等个人信息删掉了
+        - label: 我已经删除日志/截图中的 token、学号、姓名、设备机器码等个人信息
           required: true
-        - label: 我确认这是本项目的问题，而不是校园网/平台维护导致的
+        - label: 我确认问题可在最新版本复现，且不是校园网/平台维护或账号本身导致
           required: false

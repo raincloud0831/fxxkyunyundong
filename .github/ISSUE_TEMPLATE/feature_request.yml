@@ -1,5 +1,5 @@
 name: ✨ 功能建议
-description: 想要的新功能、想改的交互、想加的平台支持
+description: 希望新增的功能、想改善的交互或体验
 title: "[Feature] "
 labels: ["enhancement"]
 body:
@@ -8,6 +8,7 @@ body:
       value: |
         先说清楚**要解决什么问题**，比直接给方案更有用。
         如果只是想问「能不能加 XX」，也欢迎，但请把使用场景写具体一点。
+        涉及激活/授权或未激活限制的建议，请说明具体使用场景。
 
   - type: textarea
     id: problem
@@ -32,12 +33,14 @@ body:
       label: 影响范围
       multiple: true
       options:
-        - 跑步提交 / 轨迹算法
-        - 登录与会话
+        - 跑步工作台 / 任务调度
+        - 轨迹绘制 / 轨迹算法 / 真机回放
+        - 登录与会话 / 同设备登录
         - 人脸方案
-        - 界面 / 主题
-        - 记录与导出
-        - 安装与打包
+        - 运动记录 / 导出
+        - 界面 / 交互 / 日志页
+        - 激活流程与未激活限制
+        - 构建 / 打包 / 性能
         - 其他
     validations:
       required: true
