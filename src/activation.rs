@@ -169,15 +169,159 @@ pub fn machine_tag(machine_code: &str) -> Result<Vec<u8>, ActivationError> {
     Ok(tag)
 }
 
-/// 由两项稳定设备信息派生 80 位机器码。
-pub fn build_machine_code(machine_guid: &str, volume_serial: &str) -> String {
-    let material = format!(
-        "fxxk-yunyundong:device:v1\0{}\0{}",
-        machine_guid.trim().to_lowercase(),
-        volume_serial.trim().to_lowercase()
-    );
+/// 机器码派生用的固定盐值：所有来源都混入盐与用途域，避免不同来源相互碰撞或离线预计算。
+const MACHINE_SALT: &str = "fxxk-yunyundong@2026#board-cpu:4b7e1c9a2f6d8053";
+const DEVICE_CACHE_VERSION: u32 = 2;
+
+fn sha256_prefix_tag(material: &str) -> String {
     let digest = Sha256::digest(material.as_bytes());
     format_machine_tag(&digest[..10]).unwrap_or_default()
+}
+
+/// 由主板序列号 + CPU 序列号加盐派生 80 位机器码（重装系统后不变）。
+pub fn build_machine_code(board_serial: &str, cpu_serial: &str) -> String {
+    let material = format!(
+        "fxxk-yunyundong:device:v2\0{}\0hardware\0{}\0{}",
+        MACHINE_SALT,
+        board_serial.trim().to_lowercase(),
+        cpu_serial.trim().to_lowercase()
+    );
+    sha256_prefix_tag(&material)
+}
+
+/// 读不到主板/CPU 序列号时，退回用系统 MachineGuid 加盐派生机器码。
+fn build_machine_code_from_guid(machine_guid: &str) -> String {
+    let material = format!(
+        "fxxk-yunyundong:device:v2\0{}\0machine-guid\0{}",
+        MACHINE_SALT,
+        machine_guid.trim().to_lowercase()
+    );
+    sha256_prefix_tag(&material)
+}
+
+/// 清理 WMI/PowerShell 返回的序列号：去首尾空白、引号与控制字符。
+fn clean_serial(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .trim_matches('"')
+        .trim()
+        .to_string()
+}
+
+/// 判断序列号是否为可用硬件标识，过滤厂商占位符与全 0/全 F 的假值。
+fn is_usable_serial(raw: &str) -> bool {
+    let s = clean_serial(raw);
+    if s.is_empty() {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    const PLACEHOLDERS: &[&str] = &[
+        "to be filled by o.e.m.",
+        "to be filled by oem",
+        "default string",
+        "system serial number",
+        "base board serial number",
+        "serial number",
+        "not specified",
+        "not applicable",
+        "not available",
+        "n/a",
+        "na",
+        "none",
+        "null",
+        "unknown",
+        "oem",
+        "0123456789",
+        "1234567890",
+    ];
+    if PLACEHOLDERS.contains(&lower.as_str()) {
+        return false;
+    }
+    if lower.chars().all(|c| c == '0' || c == 'f' || c == '-') {
+        return false;
+    }
+    lower.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 4
+}
+
+fn parse_hardware_output(text: &str) -> (String, String) {
+    let mut board = String::new();
+    let mut cpu = String::new();
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if let Some(v) = line.strip_prefix("FXXK_BOARD=") {
+            board = clean_serial(v);
+        } else if let Some(v) = line.strip_prefix("FXXK_CPU=") {
+            cpu = clean_serial(v);
+        }
+    }
+    (board, cpu)
+}
+
+#[cfg(windows)]
+fn windows_hardware_serials() -> (String, String) {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = "$ErrorActionPreference='SilentlyContinue'; \
+        [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; \
+        $b=(Get-CimInstance Win32_BaseBoard | Select-Object -First 1 -ExpandProperty SerialNumber); \
+        $c=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty ProcessorId); \
+        Write-Output ('FXXK_BOARD=' + [string]$b); \
+        Write-Output ('FXXK_CPU=' + [string]$c)";
+    let ps = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .map(|p| p.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
+        .filter(|p| p.is_file());
+    let program = ps.unwrap_or_else(|| std::path::PathBuf::from("powershell.exe"));
+    let mut command = Command::new(program);
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    let Ok(mut child) = command.spawn() else {
+        return (String::new(), String::new());
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return (String::new(), String::new());
+    };
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    // 避免 WMI/服务异常时长期卡在“正在读取设备信息…”，超时后按读取失败回退。
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    let buf = rx.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
+    parse_hardware_output(&String::from_utf8_lossy(&buf))
+}
+
+#[cfg(not(windows))]
+fn windows_hardware_serials() -> (String, String) {
+    (String::new(), String::new())
 }
 
 #[cfg(windows)]
@@ -212,131 +356,172 @@ fn windows_machine_guid() -> String {
     String::new()
 }
 
-#[cfg(windows)]
-fn windows_volume_serial() -> String {
-    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
-    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
-    let root: Vec<u16> = format!("{drive}\\").encode_utf16().chain(std::iter::once(0)).collect();
-    let mut serial: u32 = 0;
-    let ok = unsafe {
-        GetVolumeInformationW(
-            root.as_ptr(),
-            std::ptr::null_mut(),
-            0,
-            &mut serial,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if ok != 0 {
-        format!("{serial:08X}")
-    } else {
-        String::new()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdentitySource {
+    /// 主板序列号 + CPU 序列号（跨重装系统稳定）
+    Hardware,
+    /// 主板/CPU 序列号读取不到时的 MachineGuid 兜底
+    MachineGuid,
+}
+
+impl IdentitySource {
+    fn as_str(self) -> &'static str {
+        match self {
+            IdentitySource::Hardware => "hardware",
+            IdentitySource::MachineGuid => "machine_guid",
+        }
     }
 }
 
-#[cfg(not(windows))]
-fn windows_volume_serial() -> String {
-    String::new()
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DeviceIdentity {
+    board_serial: String,
+    cpu_serial: String,
+    machine_guid: String,
+    source: IdentitySource,
+    machine_code: String,
 }
 
-static PLATFORM_IDENTITY: OnceLock<(String, String)> = OnceLock::new();
-static PLATFORM_MACHINE_CODE: OnceLock<String> = OnceLock::new();
+/// 根据主板序列号 / CPU 序列号 / MachineGuid 选出当前生效的机器码来源。
+/// 两项硬件序列号都有效时优先硬件；任一读取不到或被占位符填充时回退 MachineGuid。
+fn identity_from_fields(board_serial: &str, cpu_serial: &str, machine_guid: &str) -> Option<DeviceIdentity> {
+    let board = clean_serial(board_serial);
+    let cpu = clean_serial(cpu_serial);
+    let guid = clean_serial(machine_guid);
+    if is_usable_serial(&board) && is_usable_serial(&cpu) {
+        let machine_code = build_machine_code(&board, &cpu);
+        return Some(DeviceIdentity {
+            board_serial: board,
+            cpu_serial: cpu,
+            machine_guid: String::new(),
+            source: IdentitySource::Hardware,
+            machine_code,
+        });
+    }
+    if !guid.is_empty() {
+        let machine_code = build_machine_code_from_guid(&guid);
+        return Some(DeviceIdentity {
+            board_serial: board,
+            cpu_serial: cpu,
+            machine_guid: guid,
+            source: IdentitySource::MachineGuid,
+            machine_code,
+        });
+    }
+    None
+}
 
-fn identity_override() -> Option<(String, String)> {
+fn identity_override() -> Option<DeviceIdentity> {
     let over = std::env::var("FXXK_MACHINE_IDENTITY").ok()?;
-    let (guid, serial) = over.split_once('|')?;
-    Some((guid.to_string(), serial.to_string()))
+    let (left, right) = over.split_once('|')?;
+    if let Some(guid) = left.strip_prefix("guid:") {
+        return identity_from_fields("", "", guid);
+    }
+    identity_from_fields(left, right, "")
 }
 
 fn device_cache_path() -> std::path::PathBuf {
     crate::paths::data_dir().join("device_info.json")
 }
 
-/// 读取首次启动时写入 `data/device_info.json` 的设备身份缓存。
-/// 若缓存里的机器码与缓存的身份不一致（文件被误改或写坏），按无缓存处理。
-fn read_cached_identity() -> Option<(String, String)> {
-    let raw = std::fs::read_to_string(device_cache_path()).ok()?;
+/// 解析并校验 v2 设备身份缓存；旧版 v1（MachineGuid + 卷序列号）按无缓存处理并重算。
+fn parse_cached_identity(raw: &str) -> Option<DeviceIdentity> {
     let raw = raw.trim_start_matches('\u{feff}');
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let guid = value.get("machine_guid")?.as_str()?.trim().to_string();
-    let serial = value.get("volume_serial")?.as_str()?.trim().to_string();
-    if guid.is_empty() && serial.is_empty() {
+    if value.get("version").and_then(|v| v.as_u64())? != DEVICE_CACHE_VERSION as u64 {
         return None;
     }
-    if let Some(code) = value.get("machine_code").and_then(|v| v.as_str()) {
-        if !code.is_empty() && build_machine_code(&guid, &serial) != code {
+    let board = value.get("board_serial").and_then(|v| v.as_str()).unwrap_or("");
+    let cpu = value.get("cpu_serial").and_then(|v| v.as_str()).unwrap_or("");
+    let guid = value.get("machine_guid").and_then(|v| v.as_str()).unwrap_or("");
+    let expected = identity_from_fields(board, cpu, guid)?;
+    if let Some(source) = value.get("source").and_then(|v| v.as_str()) {
+        if source != expected.source.as_str() {
             return None;
         }
     }
-    Some((guid, serial))
+    if let Some(code) = value.get("machine_code").and_then(|v| v.as_str()) {
+        if !code.is_empty() && code != expected.machine_code {
+            return None;
+        }
+    }
+    Some(expected)
 }
 
-fn write_cached_identity(guid: &str, serial: &str) {
+fn read_cached_identity() -> Option<DeviceIdentity> {
+    let raw = std::fs::read_to_string(device_cache_path()).ok()?;
+    parse_cached_identity(&raw)
+}
+
+fn write_cached_identity(identity: &DeviceIdentity) {
     let value = serde_json::json!({
-        "version": 1,
-        "machine_guid": guid,
-        "volume_serial": serial,
-        "machine_code": build_machine_code(guid, serial),
+        "version": DEVICE_CACHE_VERSION,
+        "source": identity.source.as_str(),
+        "board_serial": identity.board_serial,
+        "cpu_serial": identity.cpu_serial,
+        "machine_guid": identity.machine_guid,
+        "machine_code": identity.machine_code,
         "cached_at": now_unix(),
     });
     let _ = crate::paths::write_json_atomic(&device_cache_path(), &value, true);
 }
 
-/// 只在已经存在缓存（或环境变量覆盖）时返回机器码，不做注册表/磁盘查询。
+/// 返回当前可用的设备身份：主板/CPU 序列号优先，读不到时 MachineGuid 兜底；
+/// 首次成功获取后写入 data/device_info.json，之后每次启动直接命中缓存。
+fn resolve_platform_identity() -> DeviceIdentity {
+    if let Some(id) = identity_override() {
+        return id;
+    }
+    if let Some(id) = read_cached_identity() {
+        return id;
+    }
+    let (board, cpu) = windows_hardware_serials();
+    if is_usable_serial(&board) && is_usable_serial(&cpu) {
+        let id = identity_from_fields(&board, &cpu, "").expect("有效硬件序列号应能生成身份");
+        write_cached_identity(&id);
+        return id;
+    }
+    let guid = windows_machine_guid();
+    if !guid.is_empty() {
+        let id = identity_from_fields(&board, &cpu, &guid).expect("非空 MachineGuid 应能生成身份");
+        write_cached_identity(&id);
+        return id;
+    }
+    // 连 MachineGuid 都拿不到时的最后兜底（不缓存，避免写入临时主机名覆盖真实身份）。
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "host".to_string());
+    let synthetic_guid = format!("host:{host}:000000000000");
+    DeviceIdentity {
+        board_serial: board,
+        cpu_serial: cpu,
+        machine_code: build_machine_code_from_guid(&synthetic_guid),
+        machine_guid: synthetic_guid,
+        source: IdentitySource::MachineGuid,
+    }
+}
+
+static PLATFORM_IDENTITY: OnceLock<DeviceIdentity> = OnceLock::new();
+
+fn platform_identity() -> &'static DeviceIdentity {
+    PLATFORM_IDENTITY.get_or_init(resolve_platform_identity)
+}
+
+/// 只在已经存在缓存（或环境变量覆盖）时返回机器码，不做注册表/磁盘/WMI 查询。
 /// 主程序启动时用它在首屏渲染前立即显示机器码，首次运行返回 None 由后台计算并缓存。
 pub fn cached_machine_code() -> Option<String> {
-    if let Some((guid, serial)) = identity_override() {
-        return Some(build_machine_code(&guid, &serial));
+    if let Some(id) = identity_override() {
+        return Some(id.machine_code);
     }
-    if let Some(code) = PLATFORM_MACHINE_CODE.get() {
-        return Some(code.clone());
+    if let Some(id) = PLATFORM_IDENTITY.get() {
+        return Some(id.machine_code.clone());
     }
-    let (guid, serial) = read_cached_identity()?;
-    let code = build_machine_code(&guid, &serial);
-    let _ = PLATFORM_IDENTITY.set((guid, serial));
-    let _ = PLATFORM_MACHINE_CODE.set(code.clone());
+    let id = read_cached_identity()?;
+    let code = id.machine_code.clone();
+    let _ = PLATFORM_IDENTITY.set(id);
     Some(code)
 }
 
-/// 返回 (系统 MachineGuid, 系统盘卷序列号)；全拿不到时退化为稳定主机信息。
-/// 首次成功获取后写入 `data/device_info.json`，之后每次启动直接读缓存，不再查询系统。
-pub fn platform_machine_identity() -> (String, String) {
-    if let Some(pair) = identity_override() {
-        return pair;
-    }
-    PLATFORM_IDENTITY
-        .get_or_init(|| {
-            if let Some(pair) = read_cached_identity() {
-                return pair;
-            }
-            let guid = windows_machine_guid();
-            let serial = windows_volume_serial();
-            let cacheable = !guid.is_empty() || !serial.is_empty();
-            let pair = if cacheable {
-                write_cached_identity(&guid, &serial);
-                (guid, serial)
-            } else {
-                let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "host".to_string());
-                (format!("host:{host}:000000000000"), "fallback".to_string())
-            };
-            pair
-        })
-        .clone()
-}
-
 pub fn platform_machine_code() -> String {
-    if let Some((guid, serial)) = identity_override() {
-        return build_machine_code(&guid, &serial);
-    }
-    PLATFORM_MACHINE_CODE
-        .get_or_init(|| {
-            let (guid, serial) = platform_machine_identity();
-            build_machine_code(&guid, &serial)
-        })
-        .clone()
+    platform_identity().machine_code.clone()
 }
 
 fn normalize_token(value: &str) -> Result<String, ActivationError> {
@@ -491,5 +676,126 @@ pub fn public_key_matches(signing_key: &SigningKey) -> bool {
     match public_key() {
         Ok(pk) => pk.to_bytes() == signing_key.verifying_key().to_bytes(),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardware_machine_code_is_salted_and_stable() {
+        let code = build_machine_code("S624NRCX004VCKMB", "178BFBFF00A70F52");
+        assert!(code.starts_with("FXYD-"));
+        assert_eq!(code, build_machine_code(" s624nrcx004vckmb ", "178bfbff00a70f52"));
+        assert_ne!(code, build_machine_code("S624NRCX004VCKMA", "178BFBFF00A70F52"));
+        assert_ne!(code, build_machine_code("S624NRCX004VCKMB", "178BFBFF00A70F53"));
+
+        // 与手工按“盐 + 用途域 + 主板 + CPU”计算的摘要一致，确保盐确实参与派生。
+        let digest = Sha256::digest(
+            format!(
+                "fxxk-yunyundong:device:v2\0{}\0hardware\0s624nrcx004vckmb\x00178bfbff00a70f52",
+                MACHINE_SALT
+            )
+            .as_bytes(),
+        );
+        assert_eq!(code, format_machine_tag(&digest[..10]).unwrap());
+    }
+
+    #[test]
+    fn guid_fallback_code_is_stable_and_distinct() {
+        let code = build_machine_code_from_guid("Device-Guid-001");
+        assert!(code.starts_with("FXYD-"));
+        assert_eq!(code, build_machine_code_from_guid("device-guid-001"));
+        assert_ne!(code, build_machine_code_from_guid("device-guid-002"));
+        assert_ne!(code, build_machine_code("board-001", "cpu-001"));
+        assert_ne!(code, build_machine_code("device-guid-001", ""));
+    }
+
+    #[test]
+    fn serial_placeholder_and_noise_filtering() {
+        for bad in [
+            "",
+            "   ",
+            "To be filled by O.E.M.",
+            "Default string",
+            "System Serial Number",
+            "None",
+            "N/A",
+            "00000000",
+            "FFFFFFFF",
+            "0",
+        ] {
+            assert!(!is_usable_serial(bad), "应判为无效序列号: {bad:?}");
+        }
+        assert!(is_usable_serial(" S624NRCX004VCKMB "));
+        assert!(is_usable_serial("178BFBFF00A70F52"));
+        assert_eq!(clean_serial("  \"BOARD-001\"\r\n"), "BOARD-001");
+
+        let (board, cpu) = parse_hardware_output("noise\r\nFXXK_BOARD=BOARD-001\r\nFXXK_CPU=CPU-001\r\n");
+        assert_eq!(board, "BOARD-001");
+        assert_eq!(cpu, "CPU-001");
+    }
+
+    #[test]
+    fn hardware_source_preferred_with_guid_fallback() {
+        let hw = identity_from_fields("BOARD-001", "CPU-001", "ignored-guid").unwrap();
+        assert_eq!(hw.source, IdentitySource::Hardware);
+        assert_eq!(hw.machine_code, build_machine_code("BOARD-001", "CPU-001"));
+        assert!(hw.machine_guid.is_empty());
+
+        let fallback = identity_from_fields("To be filled by O.E.M.", "CPU-001", "guid-001").unwrap();
+        assert_eq!(fallback.source, IdentitySource::MachineGuid);
+        assert_eq!(fallback.machine_code, build_machine_code_from_guid("guid-001"));
+        assert_eq!(fallback.machine_guid, "guid-001");
+
+        let fallback2 = identity_from_fields("BOARD-001", "", "guid-001").unwrap();
+        assert_eq!(fallback2.source, IdentitySource::MachineGuid);
+        assert_eq!(fallback2.machine_code, build_machine_code_from_guid("guid-001"));
+
+        assert!(identity_from_fields("", "", "").is_none());
+        assert!(identity_from_fields("To be filled by O.E.M.", "Default string", "").is_none());
+    }
+
+    #[test]
+    fn cached_identity_requires_v2_and_matching_code() {
+        let hw = identity_from_fields("BOARD-001", "CPU-001", "").unwrap();
+        let cache = serde_json::json!({
+            "version": 2,
+            "source": "hardware",
+            "board_serial": "BOARD-001",
+            "cpu_serial": "CPU-001",
+            "machine_guid": "",
+            "machine_code": hw.machine_code,
+        });
+        assert_eq!(parse_cached_identity(&cache.to_string()), Some(hw.clone()));
+
+        let mut tampered = cache.clone();
+        tampered["machine_code"] = serde_json::json!("FXYD-0000-0000-0000-0000");
+        assert!(parse_cached_identity(&tampered.to_string()).is_none());
+
+        let mut wrong_source = cache.clone();
+        wrong_source["source"] = serde_json::json!("machine_guid");
+        assert!(parse_cached_identity(&wrong_source.to_string()).is_none());
+
+        // 旧版 v1 缓存（MachineGuid + 卷序列号）应被忽略并触发重算。
+        let legacy = serde_json::json!({
+            "version": 1,
+            "machine_guid": "guid-001",
+            "volume_serial": "A1B2C3D4",
+            "machine_code": "FXYD-AAAA-BBBB-CCCC-DDDD",
+        });
+        assert!(parse_cached_identity(&legacy.to_string()).is_none());
+
+        let fallback = identity_from_fields("", "", "guid-001").unwrap();
+        let cache = serde_json::json!({
+            "version": 2,
+            "source": "machine_guid",
+            "board_serial": "",
+            "cpu_serial": "",
+            "machine_guid": "guid-001",
+            "machine_code": fallback.machine_code,
+        });
+        assert_eq!(parse_cached_identity(&cache.to_string()), Some(fallback));
     }
 }

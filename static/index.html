@@ -1979,7 +1979,7 @@ let drHealthMarkers=[],drHealthDefects=[],drDirty=false,drCurrentTrack='',drMenu
 
 let nativeApi=null,nativeOpenUrl=null,nativeOpenPath=null,nativeCopyText=null;
 let fxxkyunyundongBooted=false;
-let licenseState=null,agCopyResetTimer=null;
+let licenseState=null,agCopyResetTimer=null,agBusy=false;
 function adoptNativeBridge(payload){
   if(nativeApi)return true;
   if(!payload||!payload.api)return false;
@@ -4872,6 +4872,15 @@ function agRenderStatus(st){
     }
   }
   applyActivationUi();
+  if(!agBusy)agSetActivateBusy(false);
+}
+function agSetActivateBusy(busy){
+  agBusy=!!busy;
+  const btn=$('ag-activate');if(!btn)return;
+  btn.disabled=agBusy;
+  btn.classList.toggle('busy',agBusy);
+  const label=btn.querySelector('span');
+  if(label)label.textContent=agBusy?'正在验证…':'验证并激活';
 }
 function agShowGate(){
   const gate=$('ag-gate');if(!gate)return;
@@ -4901,22 +4910,20 @@ async function agCopyMachine(){
   }
 }
 async function agActivate(){
-  const btn=$('ag-activate');if(!btn||btn.disabled)return;
-  const label=btn.querySelector('span');
+  const btn=$('ag-activate');if(!btn||btn.disabled||agBusy)return;
   agSetError('');
   const codeEl=$('ag-code-input');
   const code=codeEl?String(codeEl.value||'').trim():'';
   if(!code){agSetError('请粘贴收到的激活码');if(codeEl)codeEl.focus();return;}
-  btn.disabled=true;
-  if(label)label.textContent='正在验证…';
+  agSetActivateBusy(true);
   if(codeEl)codeEl.classList.remove('bad');
   try{
     const st=await call('activation_activate',{code});
     if(!st||!st.activated)throw Error((st&&st.reason)||'激活失败，请检查激活码');
     licenseState=st;
     if(codeEl)codeEl.value='';
+    agRenderStatus(st);
     agHideGate();
-    applyActivationUi();
     paintReplayLock();
     // 激活会放开“每跑区新建轨迹”等限制；正在绘制页时立刻刷新下拉选项
     if(lastView==='draw'&&typeof queryTrack==='function'){
@@ -4927,8 +4934,8 @@ async function agActivate(){
   }catch(e){
     agSetError((e&&e.message)||'激活失败，请稍后重试');
     if(codeEl){codeEl.classList.add('bad');codeEl.focus();try{codeEl.select();}catch(_e){}}
-    if(label)label.textContent='验证并激活';
-    btn.disabled=false;
+  }finally{
+    agSetActivateBusy(false);
   }
 }
 async function initActivation(){
@@ -4942,15 +4949,17 @@ async function initActivation(){
     const st=await call('activation_status');
     if(st&&st.activated){
       licenseState=st;
+      agRenderStatus(st);
       agHideGate();
     }else{
       agRenderStatus(st);
       agShowGate();
-      const btn=$('ag-activate');if(btn)btn.disabled=false;
+      agSetActivateBusy(false);
     }
   }catch(e){
     agSetError('读取设备激活信息失败：'+((e&&e.message)||e));
     const code=$('ag-machine-code');if(code)code.textContent='读取失败，请重启程序';
+    agSetActivateBusy(false);
     const btn=$('ag-activate');if(btn)btn.disabled=true;
     agShowGate();
   }
@@ -4970,6 +4979,7 @@ if($('ag-close'))$('ag-close').addEventListener('click',agHideGate);
 if($('ag-gate'))$('ag-gate').addEventListener('click',ev=>{if(ev.target&&ev.target.id==='ag-gate')agHideGate();});
 if($('btn-activation'))$('btn-activation').addEventListener('click',async()=>{
   agSetError('');
+  if(!agBusy)agSetActivateBusy(false);
   try{const st=await call('activation_status');agRenderStatus(st);}catch(e){}
   agShowGate();
 });

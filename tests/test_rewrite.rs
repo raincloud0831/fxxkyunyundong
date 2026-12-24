@@ -449,13 +449,41 @@ fn rewrite_smoke_services_and_logs() {
         .unwrap_or("")
         .to_string();
     assert!(machine.starts_with("FXYD"));
-    // 首次获取设备信息后写入缓存；后续启动的预加载直接读同一缓存
+    // 首次获取设备信息后写入 v2 缓存（主板/CPU 序列号优先，读不到时回退 MachineGuid）；
+    // 后续启动的预加载直接读同一缓存
     let cache_path = data_root.join("data").join("device_info.json");
     let cache_json: Value =
         serde_json::from_str(&fs::read_to_string(&cache_path).expect("device_info.json 应已生成")).unwrap();
+    assert_eq!(cache_json.get("version").and_then(|v| v.as_u64()), Some(2));
     assert_eq!(cache_json.get("machine_code").and_then(|v| v.as_str()), Some(machine.as_str()));
-    assert!(cache_json.get("machine_guid").and_then(|v| v.as_str()).unwrap_or("").len() > 0);
-    assert!(cache_json.get("volume_serial").and_then(|v| v.as_str()).unwrap_or("").len() > 0);
+    let source = cache_json.get("source").and_then(|v| v.as_str()).unwrap_or("");
+    assert!(
+        source == "hardware" || source == "machine_guid",
+        "设备身份来源应为 hardware 或 machine_guid: {cache_json}"
+    );
+    if source == "hardware" {
+        assert!(
+            cache_json
+                .get("board_serial")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().chars().count() >= 4)
+                .unwrap_or(false),
+            "hardware 来源应缓存主板序列号: {cache_json}"
+        );
+        assert!(
+            cache_json
+                .get("cpu_serial")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().chars().count() >= 4)
+                .unwrap_or(false),
+            "hardware 来源应缓存 CPU 序列号: {cache_json}"
+        );
+    } else {
+        assert!(
+            !cache_json.get("machine_guid").and_then(|v| v.as_str()).unwrap_or("").is_empty(),
+            "machine_guid 兜底应缓存 MachineGuid: {cache_json}"
+        );
+    }
     assert_eq!(
         fxxkyunyundong::activation::cached_machine_code().as_deref(),
         Some(machine.as_str())
