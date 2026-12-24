@@ -1,15 +1,10 @@
 ﻿param(
-    [switch]$BackendOnly,
-    [switch]$GuiOnly
+    [switch]$DebugBuild
 )
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $release = Join-Path $root "release"
-$build = Join-Path $root "build\rust"
-$embeddedDir = Join-Path $root "gui\embedded"
-New-Item -ItemType Directory -Force -Path $release, $build, $embeddedDir | Out-Null
-$python = (Get-Command python -ErrorAction Stop).Source
 $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
 if ($cargoCmd) {
     $cargo = $cargoCmd.Source
@@ -18,53 +13,38 @@ if ($cargoCmd) {
 }
 if (-not (Test-Path -LiteralPath $cargo)) { throw "未找到 cargo，请安装 Rust stable 工具链" }
 $env:Path = (Split-Path $cargo) + ";" + $env:Path
+New-Item -ItemType Directory -Force -Path $release | Out-Null
+
 Push-Location $root
 try {
-    if (-not $GuiOnly) {
-        Write-Host "[1/2] 构建 Python 业务后端（不含 PyQt6）并准备内嵌..."
-        $log = Join-Path $build "backend_build.log"
-        $sidecarDir = Join-Path $build "sidecar"
-        $oldNativePref = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        & $python -m PyInstaller --noconfirm --clean --onefile --windowed `
-            --name "fxxkyunyundong-backend" `
-            --exclude-module PyQt6 --exclude-module PyQt5 --exclude-module PySide6 `
-            --exclude-module tkinter --exclude-module numpy --exclude-module pandas `
-            --exclude-module matplotlib --exclude-module PIL --exclude-module unittest `
-            --distpath "$sidecarDir" --workpath "$build\backend" --specpath "$build\backend" `
-            "$root\backend_server.py" *> $log
-        $nativeCode = $LASTEXITCODE
-        $ErrorActionPreference = $oldNativePref
-        if ($nativeCode -ne 0) {
-            Get-Content -LiteralPath $log -Tail 40
-            throw "sidecar 构建失败（退出码 $nativeCode）"
-        }
-        Copy-Item (Join-Path $sidecarDir "fxxkyunyundong-backend.exe") `
-            (Join-Path $embeddedDir "fxxkyunyundong-backend.exe") -Force
-        Write-Host "      完成：已准备内嵌业务后端"
+    $profile = if ($DebugBuild) { "debug" } else { "release" }
+    $hasIssuer = Test-Path -LiteralPath (Join-Path $root "src\bin\issuer.rs")
+    $buildArgs = @("build")
+    if (-not $DebugBuild) { $buildArgs += "--release" }
+    if ($hasIssuer) { $buildArgs += @("--features", "admin-issuer") }
+    Write-Host "[build] cargo $($buildArgs -join ' ')"
+    & $cargo @buildArgs
+    if ($LASTEXITCODE -ne 0) { throw "cargo build 失败（退出码 $LASTEXITCODE）" }
+
+    $outDir = Join-Path $root "target\$profile"
+    # 旧版的命令行与旧命名的签发器不再产出，顺手清掉 release 里的历史残留
+    foreach ($legacy in @("fxxkyunyundong-cli.exe", "fxxkyunyundong-issuer.exe")) {
+        $legacyPath = Join-Path $release $legacy
+        if (Test-Path -LiteralPath $legacyPath) { Remove-Item -LiteralPath $legacyPath -Force }
     }
-    if (-not $BackendOnly) {
-        Write-Host "[2/2] 构建 Rust GUI（tao + wry / WebView2）..."
-        Push-Location (Join-Path $root "gui")
-        try {
-            $oldNativePref = $ErrorActionPreference
-            $ErrorActionPreference = "Continue"
-            & $cargo build --release 2>&1 | Tee-Object -FilePath (Join-Path $build "cargo_build.log") | Select-Object -Last 8
-            $nativeCode = $LASTEXITCODE
-            $ErrorActionPreference = $oldNativePref
-            if ($nativeCode -ne 0) { throw "cargo build 失败（退出码 $nativeCode）" }
-        }
-        finally {
-            Pop-Location
-        }
-        Copy-Item (Join-Path $root "gui\target\release\fxxkyunyundong-gui.exe") `
-            (Join-Path $release "fxxkyunyundong.exe") -Force
-        $oldSidecar = Join-Path $release "fxxkyunyundong-backend.exe"
-        if (Test-Path -LiteralPath $oldSidecar) { Remove-Item -LiteralPath $oldSidecar -Force }
-        Write-Host "      完成：release\fxxkyunyundong.exe"
+    $targets = @(
+        @{ Src = "fxxkyunyundong.exe"; Dst = "fxxkyunyundong.exe" }
+    )
+    if ($hasIssuer) {
+        $targets += @{ Src = "fxxkyunyundong-issuer.exe"; Dst = "激活码签发工具.exe" }
+    }
+    foreach ($t in $targets) {
+        $src = Join-Path $outDir $t.Src
+        if (-not (Test-Path -LiteralPath $src)) { throw "构建产物缺失：$src" }
+        Copy-Item -LiteralPath $src -Destination (Join-Path $release $t.Dst) -Force
     }
     Get-ChildItem -LiteralPath $release -File |
-        Where-Object { $_.Name -eq "fxxkyunyundong.exe" } |
+        Where-Object { $_.Extension -eq ".exe" } |
         ForEach-Object { "{0}  {1:N2} MB" -f $_.Name, ($_.Length / 1MB) }
 }
 finally {

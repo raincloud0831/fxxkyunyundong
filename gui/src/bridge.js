@@ -52,10 +52,25 @@
 
   // ── 全界面水印：固定全屏透明层，pointer-events:none，不创建任何原生窗口 ──
   const wm = { lines: ['fxxkyunyundong', '未登录 · 暂无实名信息', '登录后自动显示水印'] };
+  const WM_TILE_W = 370;
+  const WM_TILE_H = 220;
+  const WM_MAX_TEXT_W = 300;
   function xmlEscape(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[ch];
     });
+  }
+  function watermarkTextWidth(text, fontSize) {
+    let width = 0;
+    for (const ch of String(text || '')) {
+      const code = ch.codePointAt(0);
+      if (ch === ' ') width += fontSize * 0.32;
+      else if (code > 0x2e7f) width += fontSize;
+      else if (code >= 48 && code <= 57) width += fontSize * 0.58;
+      else if (code >= 65 && code <= 90) width += fontSize * 0.68;
+      else width += fontSize * 0.55;
+    }
+    return width;
   }
   function renderWatermark() {
     const host = document.body || document.documentElement;
@@ -72,23 +87,36 @@
       'z-index:2147483000!important', 'pointer-events:none!important',
       'user-select:none!important', '-webkit-user-select:none!important',
       'overflow:hidden!important', 'background-repeat:repeat!important',
-      'background-size:520px 290px!important', 'margin:0!important', 'padding:0!important'
+      'background-size:' + WM_TILE_W + 'px ' + WM_TILE_H + 'px!important',
+      'margin:0!important', 'padding:0!important'
     ].join(';');
-    const a = xmlEscape(wm.lines[0]);
-    const b = xmlEscape(wm.lines[1]);
-    const c = xmlEscape(wm.lines[2]);
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="520" height="290" viewBox="0 0 520 290">' +
-      '<g transform="rotate(-24 260 145)" text-anchor="middle" font-family="Microsoft YaHei UI,Microsoft YaHei,sans-serif" fill="#7b879b" fill-opacity="0.38">' +
-      '<text x="260" y="136" font-size="19" font-weight="600">' + a + '</text>' +
-      '<text x="260" y="162" font-size="17.5" font-weight="500">' + b + '</text>' +
-      '<text x="260" y="187" font-size="17.5" font-weight="500">' + c + '</text>' +
-      '</g></svg>';
+    const lines = wm.lines.slice(0, 4);
+    const gap = 21;
+    const firstY = 115 - ((lines.length - 1) * gap) / 2;
+    let texts = '';
+    for (let i = 0; i < lines.length; i++) {
+      const fontSize = i === 0 ? 16 : 15;
+      const weight = i === 0 ? 600 : 500;
+      const est = watermarkTextWidth(lines[i], fontSize);
+      // 行过长时横向压缩到固定宽度，保证不会超出平铺单元被裁掉
+      const fit = est > WM_MAX_TEXT_W
+        ? ' textLength="' + WM_MAX_TEXT_W + '" lengthAdjust="spacingAndGlyphs"'
+        : '';
+      texts += '<text x="185" y="' + (firstY + i * gap).toFixed(1) + '" font-size="' + fontSize +
+        '" font-weight="' + weight + '"' + fit + '>' + xmlEscape(lines[i]) + '</text>';
+    }
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + WM_TILE_W + '" height="' + WM_TILE_H +
+      '" viewBox="0 0 ' + WM_TILE_W + ' ' + WM_TILE_H + '">' +
+      '<g transform="rotate(-24 185 110)" text-anchor="middle" font-family="Microsoft YaHei UI,Microsoft YaHei,sans-serif" fill="#7b879b" fill-opacity="0.40">' +
+      texts + '</g></svg>';
     layer.style.backgroundImage = 'url("data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) + '")';
+    layer.setAttribute('data-lines', String(lines.length));
     if (layer.parentNode !== host) host.appendChild(layer);
   }
   window.__fxxkSetWatermark = function (lines) {
-    if (Array.isArray(lines) && lines.length >= 3 && lines.slice(0, 3).every(function (s) { return typeof s === 'string' && s.trim(); })) {
-      wm.lines = lines.slice(0, 3).map(function (s) { return s.trim(); });
+    if (Array.isArray(lines) && (lines.length === 3 || lines.length === 4) &&
+        lines.every(function (s) { return typeof s === 'string' && s.trim(); })) {
+      wm.lines = lines.map(function (s) { return s.trim(); });
     }
     renderWatermark();
   };

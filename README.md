@@ -6,106 +6,114 @@
 
 > 本项目与云运动平台及各学校官方无关。请遵守当地法律法规和学校规定，自行评估使用风险。
 
-## 本版本特性
+## 纯 Rust 桌面客户端（v3.1.0）
 
-- **Rust 图形界面**：桌面外壳由 Rust（`tao` + `wry` / 系统 WebView2）实现，不再使用 PyQt6 图形运行时；复用现有 HTML/CSS/JS 界面，视觉与交互保持一致。
-- **单 EXE 交付**：Python 业务后端在编译期内嵌进 Rust 主程序，对外只发布一个 `fxxkyunyundong.exe`；首次启动自动释放到 EXE 同目录的 `data\runtime\` 后运行，无需相邻的 DLL、脚本或 sidecar 文件。业务后端通过 stdio JSON-RPC 与 Rust 通信，不加载 PyQt6 / QtWebEngine，不监听网络端口。
-- **设备激活**：启动自动读取设备标识生成机器码，按授权渠道获取的激活码离线校验；激活有效期 7 天，未激活时进入激活页。业务后端对每次调用再次校验激活状态。
-- **全局实名水印**：不改变原登录逻辑。登录或会话恢复成功后，自动从登录返回结果读取姓名、学号、学校、专业班级，由 Rust 注入固定全屏透明水印层（`pointer-events:none`）平铺显示在整个界面；不创建原生覆盖窗口，不会拦截鼠标或键盘。
-- **“日志”标签页**：左侧“系统”分组下的“日志”页是唯一日志界面，支持立即刷新、清空显示、导出日志、打开日志目录，停留页面时每秒增量刷新 `logs/app.log`；界面下方不再有 CLI / 运行日志控制台。
-- **保留全部现有功能**：登录、轨迹绘制、跑步参数、人脸方案、运动记录、导出、同设备登录等业务逻辑保持原样。
+本仓库仅包含纯 Rust 桌面客户端（2021 edition，Cargo 单包），不再包含早期 Python 实现：
 
-## 打包版直接运行
+- **桌面外壳** `src/main.rs`：`tao` + `wry`/WebView2，复用 `static/index.html` 与 `gui/src/bridge.js`；自定义协议 `fxxk://`、IPC 桥接、剪贴板/外链/目录打开、实名水印刷新。
+- **业务核心库** `src/lib.rs` 及其模块：账号会话（DPAPI）、7 天设备绑定激活与离线验签、SM2/SM4 上游协议、学校缓存、跑前自检、轨迹生成与体检、跑步任务、运动记录/回放、导出、人脸方案、同设备接管、日志。
+- 不再提供命令行客户端，全部功能都在桌面程序内完成。
+- 激活码签发工具与签名私钥仅由管理员离线持有，**不随本仓库或发布包分发**；客户端只内置验签公钥。
+- 数据文件/目录布局与原版完全兼容：`data/accounts.json`、`data/activation_state.json`、`data/watermark_profile.json`、`data/device_info.json`、`data/run_style.json`、`data/run_schools/`、`data/tracks/`、`data/daily_runs.json`、`data/faces/`、`data/storage/`、`data/logs/app.log`（旧版根目录 `logs/` 启动时自动迁移并入）；`FXXK_DATA_DIR` 等环境变量仍然生效。
 
-打包产物为单个 `release/fxxkyunyundong.exe`（约 32.2 MB，二进制不入库，需本地构建或从 Releases 获取）：
+## 运行时卡顿修复
 
-1. 下载单个 `fxxkyunyundong.exe`，放到任意可写目录后双击启动；首次启动会自动释放内置业务后端，通常比后续启动多几秒。
-2. 首次启动显示激活页，复制自动生成的机器码，按授权渠道获取激活码后粘贴并激活。
-3. 激活成功后直接进入原登录界面（不再弹出首次使用提示）；激活有效时，下次启动自动跳过激活页。按原有方式使用学号和密码登录后，界面自动显示实名水印。
-4. WebView2 运行时由 Windows 10/11 自带；如缺失，请安装 Microsoft Edge WebView2 Runtime。EXE 未做商业代码签名，SmartScreen 可能提示未知发布者。
+原版卡顿的根因均已消除，且沿用后台执行模型：
 
-### 体积与内存对比（本机实测）
+- **UI 线程零阻塞**：界面线程只做窗口/JS 求值；每个业务 RPC 派发到独立工作线程（`src/main.rs`），结果通过事件循环代理回到页面。启动阶段的激活状态预热与学校列表刷新全部在后台线程执行，窗口立即渲染，不再“白着卡几秒”。
+- **设备信息首次获取后缓存**：机器码由系统 `MachineGuid` 与系统盘卷序列号派生，只在首次运行时计算一次并写入 `data/device_info.json`；之后每次启动直接读缓存，主程序在首帧渲染前把缓存机器码注入页面，激活页不再停留在“正在读取设备信息…”。
+- **锁内不联网、不等待**：学校缓存刷新在锁外联网（串行刷新锁 + 15s 节流 + 失败 5s 退避），锁内只做内存合并；日志读取、每日已跑缓存、真机回放、激活状态同秒判断均走内存缓存。
+- **增量日志**：`logs_tail` 按 `offset`/`id` 只读新增内容，单次最多 512 KB，日志涨到几十 MB 也不会整文件载入或卡住界面。
+- **跑步任务后台化**：慢速/快速跑步任务全部在后台线程执行；同一账号同一时间只允许一个任务，进度只写内存任务表，取消通过原子标志逐批协作；退出登录时自动停止当前任务并回写状态。
+- **网络健壮性**：读接口 3 次指数退避重试，写接口不重试；连接超时 10s、读写超时 30s；SM2/SM4 加解密与请求头协议与上游保持一致。
 
-| 指标 | PyQt6 单文件版 | Rust 单 EXE 版 |
-| --- | --- | --- |
-| 磁盘占用 | 280.1 MB | **单个 EXE 32.2 MB**（Rust 宿主 0.92 MB + 内嵌业务后端 31.3 MB，约 -88%） |
-| 应用进程树私有内存 | 347.4 MB | 约 150.7 MB（约 -57%） |
-| 应用进程树工作集 | 495.7 MB | 约 440.3 MB（约 -11%，WebView2 共享页占比较高） |
+## 功能特性
 
-## 架构
-
-```text
-gui/src/main.rs       tao 窗口、wry/WebView2 宿主、IPC 路由、外链/目录/剪贴板、水印资料轮询、WebView2 启动参数
-gui/src/backend.rs    内嵌业务后端、首次启动释放到数据目录，启动进程并管理 NDJSON stdio RPC
-gui/src/bridge.js     注入页面：模拟原 window.pywebview.api，并维护全屏透明水印层
-backend_server.py     Python 业务后端：激活门禁二次校验，调用原 bridge.Bridge 方法
-static/index.html     原有界面（含激活页、原登录页、日志标签页等）
-```
-
-- 水印资料保存在 `data/watermark_profile.json`；Rust 约每 0.4 秒检查变化并调用页面水印函数刷新，每约 1.6 秒重新确认水印层存在。水印层固定在页面最上层、`pointer-events:none`，切换页面/弹窗/主题均保留，且不参与系统鼠标命中。
-- 激活状态使用 Windows DPAPI 加密保存，并记录最近可信时间；明显时间回拨或状态损坏会要求重新激活。
-- 激活页、加群提示、日志页等前端逻辑与 Rust 桥接解耦，业务调用仍由 Python 层统一处理。
+- **设备激活**：首次启动读取设备标识生成机器码并缓存，后续启动直接复用缓存；需要激活时复制机器码并加入 QQ 群 **1138978447** 联系群内负责人获取激活码，激活有效期 7 天。激活以可关闭弹窗提示，不强制激活：未激活仍可使用基础功能，但部分功能受限；激活入口保留在顶栏右上角，激活后解除限制。
+- **全局实名水印**：登录或会话恢复成功后，从登录返回结果读取姓名、学号、学校、专业班级，由 Rust 约每 0.4 秒同步资料并调用页面全屏透明水印层（`pointer-events:none`），不创建原生覆盖窗口。前端无法直接写入水印身份。
+- **登录与会话**：学号/密码登录、token 接管已有会话、本机账号库（token 与可选密码均用 Windows DPAPI 加密）、自动重登、单账号替换、失败时用只读接口校验 token 并刷新。
+- **跑步工作台**：快速/慢速任务、后台轮询进度、当前状态与日志联动；按学校保存配速/步频/步幅与拟真风格，旧出厂值自动迁移。
+- **轨迹与路线**：地图逐点绘制、闭合校验、多轨迹管理（保存/覆盖后自动勾选该轨迹，主页提示实时刷新）、法向漂移与换道拟真、真机轨迹回放（内存临时缓存）。未激活时每个跑区最多保存一条轨迹（`license::UNACTIVATED_TRACK_LIMIT_PER_AREA` 开关），激活后自动放开。
+- **人脸方案**：多套独立方案、格式/比例/大小质检；未激活随机抽取不去重，激活后先按文件 MD5 去重再轮换取片（一轮内不重复、连续两次不重复）。
+- **运动记录与导出**：按月查看记录、达标判定；支持 CSV（带 BOM，Excel 直接打开）/ JSON 导出。
+- **同设备登录**：定位 adb、读取设备身份、从 logcat 提取 token 并只读校验；支持手动填 token 与自动下载 platform-tools。
+- **“日志”标签页**：立即刷新、清空显示、导出日志、打开日志目录，停留页面时增量刷新 `data/logs/app.log`。
 
 ## 从源码构建
 
-环境：Windows 10/11 x64、Rust stable（MSVC 工具链）、Python 3.10+、PyInstaller。
+环境：Windows 10/11 x64、Rust stable（MSVC 工具链）。不需要 Python 或 PyInstaller。
 
 ```powershell
-python -m pip install -r requirements.txt pyinstaller
 powershell -ExecutionPolicy Bypass -File scripts\build_rust.ps1
 ```
 
-脚本先打包不含 PyQt6 的 Python 业务后端并放入编译期嵌入目录，再执行 `cargo build --release`，最终只输出单文件 `release/fxxkyunyundong.exe`。
+脚本执行 `cargo build --release`，并把产物复制到 `release\`：
 
-开发模式可直接运行：
+- `release\fxxkyunyundong.exe`（桌面程序）
+
+开发调试：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_rust.ps1 -BackendOnly
-cargo run --manifest-path gui\Cargo.toml --release
+cargo run --release              # 桌面程序
+cargo test                       # 单元/集成测试
 ```
 
-`-BackendOnly` 会先准备内嵌业务后端文件，之后可直接 `cargo run`。也可用环境变量 `FXXK_BACKEND_EXE` 指定外部后端路径用于调试。原 PyQt6 源码入口 `python fxxkyunyundong.py` 仍保留，作为回退版本。
+## 打包版直接运行
+
+1. 将 `release\fxxkyunyundong.exe` 放到任意可写目录后双击启动。
+2. 首次启动弹出激活窗口，可关闭并继续使用；需要激活时复制自动生成的机器码，加入 QQ 群 **1138978447** 按群内说明获取激活码后粘贴并激活（顶栏右上角可随时重新打开）。
+3. 未激活仍可进入登录界面使用基础功能（部分功能受限）；激活成功后解除限制，激活有效时下次启动不再弹出激活窗口。登录后界面自动显示实名水印。
+4. WebView2 运行时由 Windows 10/11 自带；如缺失，请安装 Microsoft Edge WebView2 Runtime。EXE 未做商业代码签名，SmartScreen 可能提示未知发布者。
+
+## 激活说明
+
+激活码由管理员离线签发，每个激活码绑定当前设备的机器码，有效期为 7 天，客户端离线验签即可生效。未激活时部分功能受限，界面不作逐项明细提示；激活后自动解除限制。本仓库不包含激活码签发工具、签发私钥与任何激活数据。
 
 ## 运行数据
 
 | 场景 | 位置 |
 | --- | --- |
-| 单 EXE 数据根目录 | EXE 所在目录（默认即当前所在目录，便携模式） |
-| 账号/激活/水印等数据 | `data\`（激活状态为 DPAPI 密文，与 Python 版目录结构一致） |
+| 数据根目录 | EXE 所在目录（便携模式），可用 `FXXK_DATA_DIR` 重定向 |
+| 账号/激活/水印等数据 | `data\`（激活状态、账号 token/密码为 DPAPI 密文） |
+| 设备身份缓存（首次生成） | `data\device_info.json`（机器码与设备身份） |
 | WebView2 数据与缓存 | `data\storage\` |
-| 单 EXE 运行时释放的业务后端 | `data\runtime\fxxkyunyundong-backend-<摘要>.exe` |
-| 应用日志 | `logs\app.log`，业务后端日志 `logs\rust-backend.log` |
-| 源码运行 | 项目根目录的 `data/`、`logs/`（与单 EXE 布局一致） |
+| 应用日志 | `data\logs\app.log`（5 MB 轮转，保留 2 份；旧版 `logs\` 启动时自动迁移并入） |
 
-默认数据保存在 EXE 同目录的 `data\` 与 `logs\`，因此请把单 EXE 放在可写目录，不要放在 `C:\Program Files` 等普通用户无写权限的位置。可用环境变量 `FXXK_DATA_DIR` 重定向数据根目录。请勿把 `data/`、`logs/` 或任何包含账号、实名信息、激活状态的内容提交到仓库或发给他人。
+默认数据（含日志 `data\logs\`）全部保存在 EXE 同目录的 `data\`，请把程序放在可写目录，不要放在 `C:\Program Files` 等普通用户无写权限的位置。请勿把 `data/` 或任何包含账号、实名信息、激活状态的内容提交到仓库或发给他人。
 
-## 原项目使用流程
+## 模块结构
 
-1. **登录**：输入学号、密码并选择学校；也可以填写自定义设备名或设备 ID，或使用“同设备登录”接管已登录的安卓设备。勾选“记住密码”后，登录态失效时会自动重登。
-2. **准备轨迹**：在“轨迹绘制”中逐点绘制跑区路线并保存，可以保存多条；也可以使用真机轨迹回放，从自己的真实记录中提取走线形状。
-3. **设置参数**：在“跑步参数”中调整配速、步频、步幅和拟真风格；在首页选择跑区、轨迹和目标距离。
-4. **开始跑步**：选择快速或慢速模式。任务在后台执行并显示进度，底部“运行日志”会自动展开。
-5. **查看结果**：在“运动记录”中查看成绩与轨迹，按需导出 CSV 或 JSON。
+```text
+src/main.rs          桌面壳：tao/wry 窗口、自定义协议、IPC 路由、水印刷新
+src/lib.rs           核心库入口
+src/services.rs      登录/会话/凭据/记录详情/日志/桥接分发
+src/upstream.rs      上游协议：SM2/SM4、请求签名重试、登录、跑步上报、人脸接口
+src/runner.rs        跑步任务调度、后台线程、进度表、取消
+src/track.rs         轨迹生成、拟真风格、跑前自检、路线体检
+src/faces.rs         人脸方案库、轮质检、轮换取片
+src/records.rs       今日已跑、真机回放、运动记录、轨迹文件操作
+src/run_options.rs   跑步参数保存/旧默认迁移/跑前自检
+src/school.rs        学校列表缓存、学校地址解析、会话标记
+src/accounts.rs      本机账号会话库
+src/activation.rs    机器码、激活码验签
+src/license.rs       激活状态持久化、防回拨、实名水印资料
+src/secure_store.rs  Windows DPAPI 加密与解密
+src/takeover.rs      adb 真机接管登录态
+src/exporter.rs      记录导出
+src/error.rs         统一错误类型
+src/logging.rs       日志宏与落盘
+src/paths.rs         数据目录与路径校验
+static/index.html    界面（含激活弹窗、登录页、日志页等）
+gui/src/bridge.js    注入页面：window.pywebview.api 兼容层与全屏水印层
+activation_settings.json  默认激活渠道配置（QQ 群 1138978447）
+tests/test_rewrite.rs  激活/水印/日志/导出/桥接回归测试
+```
 
-## 功能概览（原有业务）
-
-| 模块 | 提供的能力 |
-| --- | --- |
-| 账号与会话 | 本机单账号；token 和可选密码使用 Windows DPAPI 加密；支持自动重登；再次登录会替换旧账号 |
-| 跑步工作台 | 快速/慢速任务、后台轮询进度、当前状态与日志联动 |
-| 轨迹与路线 | 地图逐点绘制、闭合校验、多轨迹管理、法向漂移与换道拟真、真机轨迹回放 |
-| 跑步参数 | 按学校保存配速、步频、步幅及拟真风格，可调「整场横向偏移」与「圈内摆动」 |
-| 人脸方案 | 多套独立方案、批量添加、格式/比例/大小质检、抽查点轮换且一轮内不重复 |
-| 运动记录 | 按月查看记录、达标印章、速度着色轨迹；默认 OpenStreetMap，可选高德底图 |
-| 本机与界面 | 浅色/深色主题、设备身份管理、独立“日志”标签页、数据仅保存在本机 |
-
-高德底图或卫星图需要自行申请 Web端(JS API) Key，域名白名单留空；默认开放地图无需 Key，两种底图都按 GCJ-02 坐标对齐。
-
-## 许可证
+## 第三方依赖与许可
 
 本项目以 GNU General Public License v3.0（GPL-3.0）开源，完整条款见 [LICENSE](LICENSE)。分发衍生作品时请遵守相应的源码提供与相同许可证要求。
 
-第三方依赖遵循各自许可：Rust GUI 使用 `tao`、`wry` 等（Apache-2.0 / MIT）；原业务依赖包括 `requests`（Apache-2.0）、`pydantic`（MIT）、`gmssl`（MIT）、`geographiclib`（MIT）；回退版使用 PyQt6 / PyQt6-WebEngine（GPLv3 或商业双许可）。
+Rust 依赖主要包括 `tao`、`wry`（Apache-2.0 / MIT）、`serde`/`serde_json`、`sm2`、`sm4`、`ureq`、`flate2`、`ed25519-dalek`、`md5`、`chrono`、`base64`、`open`、`getrandom`、`windows-sys` 等，均遵循各自开源许可。
 
 ## 致谢与声明
 

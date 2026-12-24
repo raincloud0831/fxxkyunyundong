@@ -147,6 +147,7 @@ body.dark .uuid-toggle{border-color:var(--line)}
 .tk-row span{font-weight:600;text-align:right;word-break:break-all}
 .tk-tut{margin:0;padding-left:19px;display:grid;gap:7px;font-size:12px;line-height:1.65;color:var(--ink)}
 .tk-fine{font-size:11.5px;color:var(--muted);line-height:1.7;margin:0}
+.tk-vivo{font-weight:700;font-size:12.5px;line-height:1.7;margin:0}
 .tk-foot{display:grid;gap:9px;padding:12px 18px 20px;border-top:1px solid var(--line)}
 .tk-chk{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--ink);text-align:left}
 .tk-chk input{width:16px;height:16px;accent-color:var(--jade2);margin:0}
@@ -1275,14 +1276,13 @@ html,body,html body *,body.app-mode *,body.dark *{font-family:"Microsoft YaHei U
 body *:before,body *:after{ font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif!important }
 button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,.lnk{font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif!important}
 
-/* ── 设备激活门禁（独立全屏层，激活前覆盖全部业务界面） ── */
-body.ag-locked .stage{filter:none}
-.ag-gate{position:fixed!important;inset:0!important;z-index:460!important;display:block!important;background:#f3f6fb;color:#0f172a;overflow:auto;font-family:var(--font-ui)!important;text-align:left}
+/* ── 设备激活弹窗（可关闭，不强制激活、不阻塞界面） ── */
+.ag-gate{position:fixed!important;inset:0!important;z-index:460!important;display:flex!important;align-items:center;justify-content:center;padding:22px;background:rgba(6,12,24,.58);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#0f172a;overflow:auto;font-family:var(--font-ui)!important;text-align:left}
 .ag-gate[hidden]{display:none!important}
 .ag-gate *{box-sizing:border-box}
 .ag-gate button,.ag-gate input,.ag-gate textarea{font-family:var(--font-ui)}
-.ag-shell{display:grid;grid-template-columns:minmax(320px,.69fr) minmax(560px,1fr);width:100%;min-height:100%;background:#f3f6fb}
-.ag-brand{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;min-height:100%;padding:34px 38px 26px;color:#fff;background:radial-gradient(circle at 8% 4%,rgba(64,128,255,.46),transparent 36%),radial-gradient(circle at 96% 96%,rgba(20,184,166,.20),transparent 34%),linear-gradient(150deg,#0a1120 0%,#0f1c36 52%,#0a1428 100%)}
+.ag-shell{display:grid;grid-template-columns:minmax(300px,.66fr) minmax(0,1fr);width:min(1080px,100%);max-height:calc(100vh - 44px);overflow:hidden;border-radius:18px;background:#f3f6fb;box-shadow:0 30px 90px rgba(2,8,23,.5)}
+.ag-brand{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;min-height:0;padding:34px 38px 26px;color:#fff;background:radial-gradient(circle at 8% 4%,rgba(64,128,255,.46),transparent 36%),radial-gradient(circle at 96% 96%,rgba(20,184,166,.20),transparent 34%),linear-gradient(150deg,#0a1120 0%,#0f1c36 52%,#0a1428 100%)}
 .ag-brand::before{content:"";position:absolute;inset:0;z-index:-2;opacity:.55;background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:46px 46px;-webkit-mask-image:linear-gradient(160deg,#000 0%,transparent 74%);mask-image:linear-gradient(160deg,#000 0%,transparent 74%)}
 .ag-brand::after{content:"";position:absolute;z-index:-1;right:-140px;top:18%;width:390px;height:390px;border-radius:50%;border:1px solid rgba(125,176,255,.19);box-shadow:0 0 0 52px rgba(125,176,255,.035),0 0 0 104px rgba(125,176,255,.025);pointer-events:none}
 .ag-brand-top{display:flex;align-items:center;gap:12px;min-width:0}
@@ -1302,8 +1302,8 @@ body.ag-locked .stage{filter:none}
 .ag-trust{display:flex;flex-wrap:wrap;gap:7px;margin-top:auto;padding-top:28px}
 .ag-trust span{padding:5px 9px;border:1px solid rgba(255,255,255,.10);border-radius:6px;background:rgba(255,255,255,.045);color:#c6d7f7;font-size:10.5px;line-height:1.4}
 .ag-brand-foot{padding-top:15px;color:rgba(207,223,255,.36);font-size:10.5px;line-height:1.6;letter-spacing:.02em}
-.ag-main{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:26px 42px 22px;overflow-y:auto;background:linear-gradient(180deg,#fcfdff 0%,#f2f5fa 100%)}
-.ag-inner{width:100%;max-width:760px;margin:0 auto}
+.ag-main{display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:0;padding:26px 42px 22px;overflow-y:auto;background:linear-gradient(180deg,#fcfdff 0%,#f2f5fa 100%)}
+.ag-inner{width:100%;max-width:760px;margin:auto}
 .ag-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:15px}
 .ag-kicker{display:flex;align-items:center;gap:7px;margin-bottom:6px;color:#2563eb;font-size:10.5px;font-weight:700;line-height:1.4;letter-spacing:.13em}
 .ag-kicker::before{content:"";width:6px;height:6px;border-radius:50%;background:#2563eb;box-shadow:0 0 0 4px rgba(37,99,235,.10)}
@@ -1313,6 +1313,9 @@ body.ag-locked .stage{filter:none}
 .ag-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .ag-badge.ok{border-color:#bbf7d0;background:#f0fdf4;color:#15803d}
 .ag-badge.expired{border-color:#fecaca;background:#fef2f2;color:#b91c1c}
+.ag-head-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+.ag-close{height:30px;padding:0 12px;border:1px solid #d7e0ec;border-radius:8px;background:#fff;color:#52617a;font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.ag-close:hover{border-color:#2563eb;color:#1d4ed8;background:#f8fbff}
 .ag-notice{display:none;align-items:flex-start;gap:8px;margin:0 0 11px;padding:9px 12px;border:1px solid #fecaca;border-radius:9px;background:#fef2f2;color:#b91c1c;font-size:12px;line-height:1.55}
 .ag-notice.show{display:flex}
 .ag-notice::before{content:"!";flex:0 0 auto;display:grid;place-items:center;width:17px;height:17px;margin-top:1px;border-radius:50%;background:#dc2626;color:#fff;font-size:10.5px;font-weight:700}
@@ -1371,10 +1374,16 @@ body.ag-locked .stage{filter:none}
   .ag-code{font-size:22px}
 }
 @media (max-width:860px){
-  .ag-shell{grid-template-columns:1fr}
+  .ag-gate{padding:10px}
+  .ag-shell{grid-template-columns:1fr;max-height:calc(100vh - 20px)}
   .ag-brand{display:none}
   .ag-main{padding:24px 24px 20px;justify-content:flex-start}
   .ag-inner{max-width:680px}
+}
+@media (max-height:720px){
+  .ag-hero{margin-top:30px}
+  .ag-flow{margin-top:24px;gap:10px}
+  .ag-brand{padding:24px 30px 18px}
 }
 @media (max-width:560px){
   .ag-auto-grid{grid-template-columns:1fr 1fr}
@@ -1395,9 +1404,11 @@ body.ag-locked .stage{filter:none}
 @media (max-width:1000px){
   #view-logs .log-box{height:calc(100vh - 260px);min-height:240px}
 }
+/* 真机接管：VIVO / iQOO 详细日志提示，红色醒目 */
+.tk-sheet .set-hint.tk-vivo{font-size:13px;font-weight:700;line-height:1.75;color:var(--err);border:1px solid currentColor}
   </style>
 </head>
-<body class="login-view ag-locked">
+<body class="login-view">
 <div class="stage">
   <div class="phone">
     <div class="screen">
@@ -1415,6 +1426,9 @@ body.ag-locked .stage{filter:none}
             <span class="top-avatar" id="top-avatar">F</span>
             <span class="top-user-copy"><b id="top-account-name">未登录</b><small id="top-account-sub">本地模式</small></span>
           </span>
+          <button type="button" class="top-icon" id="btn-activation" title="设备激活" aria-label="设备激活">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M15 8l2.5 2.5M18 5l2 2"/></svg>
+          </button>
           <button type="button" class="top-icon" id="btn-theme-toggle" title="切换浅色 / 深色" aria-label="切换主题">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
           </button>
@@ -1737,7 +1751,7 @@ body.ag-locked .stage{filter:none}
 
         <!-- 日志 -->
         <div class="view" id="view-logs">
-          <div class="page-head"><div><h2>日志</h2><p>实时显示程序终端输出，持续增量刷新 logs/app.log。</p></div></div>
+          <div class="page-head"><div><h2>日志</h2><p>实时显示程序终端输出，持续增量刷新 data/logs/app.log。</p></div></div>
           <section class="app-card page-card log-page-card" id="acc-log">
             <div class="log-toolbar">
               <button type="button" class="m-btn sm" id="btn-log-page-load">立即刷新</button>
@@ -1745,7 +1759,7 @@ body.ag-locked .stage{filter:none}
               <button type="button" class="m-btn sm" id="btn-log-page-export">导出日志</button>
               <button type="button" class="m-btn sm gold" id="btn-log-page-open">打开日志目录</button>
             </div>
-            <div class="log-head" id="log-page-head"><span id="log-page-file">logs/app.log</span><span id="log-page-live">实时 · 1 秒刷新</span><span id="log-page-size">—</span></div>
+            <div class="log-head" id="log-page-head"><span id="log-page-file">data/logs/app.log</span><span id="log-page-live">实时 · 1 秒刷新</span><span id="log-page-size">—</span></div>
             <div class="log-box" id="log-page-box"></div>
           </section>
         </div>
@@ -1856,7 +1870,7 @@ body.ag-locked .stage{filter:none}
             </div>
             <div class="ag-hero">
               <span class="ag-eyebrow">DEVICE LICENSE · 7 DAYS</span>
-              <h1>先激活，<br><em>再出发。</em></h1>
+              <h1>激活设备，<br><em>解锁更多。</em></h1>
               <p>一机一码，离线校验。激活码与当前设备绑定，自生成起 7 天内有效，不因首次激活而顺延。</p>
             </div>
             <div class="ag-flow">
@@ -1874,9 +1888,12 @@ body.ag-locked .stage{filter:none}
                 <div>
                   <div class="ag-kicker">安全激活</div>
                   <h2 id="ag-title">激活你的工作台</h2>
-                  <p id="ag-subtitle">当前设备尚未激活。复制机器码加群获取激活码，输入激活码后即可进入原登录界面。</p>
+                  <p id="ag-subtitle">当前设备尚未激活，可继续使用，但会限制部分功能。</p>
                 </div>
-                <span class="ag-badge" id="ag-state-badge">未激活</span>
+                <div class="ag-head-actions">
+                  <span class="ag-badge" id="ag-state-badge">未激活</span>
+                  <button class="ag-close" id="ag-close" type="button">暂不激活</button>
+                </div>
               </div>
 
               <div class="ag-notice" id="ag-notice"></div>
@@ -1908,7 +1925,7 @@ body.ag-locked .stage{filter:none}
                   <div class="ag-auto-item"><span>姓名</span><b>登录后自动获取</b></div>
                   <div class="ag-auto-item"><span>学号</span><b>登录后自动获取</b></div>
                   <div class="ag-auto-item"><span>学校</span><b>登录后自动获取</b></div>
-                  <div class="ag-auto-item"><span>专业班级</span><b>登录后自动获取</b></div>
+                  <div class="ag-auto-item"><span>班级 / 专业</span><b>登录后自动获取</b></div>
                 </div>
                 <p class="ag-auto-note">原登录页、账号校验与会话恢复保持原样，无需在激活页填写个人信息。</p>
               </section>
@@ -1952,11 +1969,10 @@ let session=null;try{
     localStorage.setItem(LS.session,JSON.stringify(session));
   }
 }catch(e){}
-let faceCount=0;
 let faceActive='',faceProfiles=[];
 let schools=[];let pollTimer=null;let pollSerial=0;
 let relogged=false;
-let dtMap=null,drMap=null;
+let dtMap=null,drMap=null,mapLoading={dr:null,dt:null};
 let dtOverlays=[],drFenceOverlays=[];
 let drPoints=[],drMarkers=[],drLine=null,drFence=[],drCps=[],drDrawing=false,drChecked=false;
 let drHealthMarkers=[],drHealthDefects=[],drDirty=false,drCurrentTrack='',drMenuIndex=-1,drTrackQuerySerial=0,drHealthQuerySerial=0;
@@ -2091,6 +2107,9 @@ async function handleStale(msg){
       session={...session,...d,login_at:Date.now()};
       saveSession();
       applySession();
+      refreshTrackHint();
+      refreshHomeTrack();
+      recoverActiveTasks();
       relogged=true;
       const n=$('run-note');if(n){n.className='task-note';n.textContent='学校接口地址已变更，已用本机账号自动重新登录。';}
       return true;
@@ -2539,7 +2558,7 @@ class AmapView{
 }
 
 async function ensureMap(which){
-  const want=mapProvider(),isDt=which==='dt';
+  const want=mapProvider(),isDt=which==='dt',key=isDt?'dt':'dr';
   const box=$(isDt?'dt-map-box':'dr-map-box');
   if(!box)throw Error('地图容器不存在');
   let m=isDt?dtMap:drMap;
@@ -2550,15 +2569,26 @@ async function ensureMap(which){
     m=null;
   }
   if(!m){
-    mapClear(box);
-    if(want===MAP_AMAP){
-      await loadAMap();
-      m=new AmapView(box);
-    }else{
-      m=new OsmMap(box);
-    }
-    if(isDt)dtMap=m;else drMap=m;
-    if(!isDt)m.on('click',(lng,lat)=>onDrClick(lng,lat));
+    // 并发调用共用同一次初始化，避免地图脚本加载期间连续切跑区/记录时创建出两张地图
+    const pending=mapLoading[key];
+    if(pending&&pending.want===want)return pending.promise;
+    const promise=(async()=>{
+      mapClear(box);
+      if(want===MAP_AMAP){
+        await loadAMap();
+        if(mapProvider()!==want)throw Error('地图设置已切换，请重试');
+        m=new AmapView(box);
+      }else{
+        m=new OsmMap(box);
+      }
+      if(isDt)dtMap=m;else drMap=m;
+      if(!isDt)m.on('click',(lng,lat)=>onDrClick(lng,lat));
+      syncSatButtons();
+      return m;
+    })();
+    mapLoading[key]={want,promise};
+    try{return await promise;}
+    finally{if(mapLoading[key]&&mapLoading[key].promise===promise)mapLoading[key]=null;}
   }
   syncSatButtons();
   return m;
@@ -2730,6 +2760,7 @@ function tkOpen(){
 }
 function tkClose(){
   $('tk-sheet').classList.remove('on');
+  tkTickSerial++;
   if(tk.timer){clearInterval(tk.timer);tk.timer=null;}
 }
 function tkShow(mode,err=''){tk.mode=mode;tk.err=err;tkRender();}
@@ -2751,7 +2782,7 @@ function tkManualHtml(){
   const p=(tk.job&&tk.job.partial)||{};
   if(!p.uuid||!(tk.job&&tk.job.status==='failed'))return '';
   return '<div class="plan-row" style="margin-top:2px"><label>手动填 token（日志里没读到就用这个）</label>'
-    +`<input id="tk-manual" value="${esc(tk.manual||'')}" placeholder="3f2a9c41-8b7d-4e56-9a10-6c3d8e5f7b21" autocomplete="off" spellcheck="false"></div>`
+    +`<input id="tk-manual" value="${esc(tk.manual||p.token_candidate||'')}" placeholder="3f2a9c41-8b7d-4e56-9a10-6c3d8e5f7b21" autocomplete="off" spellcheck="false"></div>`
     +tkHint('','设备身份已读到：'+p.device_name+'（'+String(p.uuid).slice(0,10)+'…）。'
       +'token 从抓包或别的工具拿到也行，配着这台设备登录。');
 }
@@ -2767,7 +2798,8 @@ async function tkManual(){
   if(!v){tk.err='请先把 token 粘进来';tkShow('guide',tk.err);return;}
   btn.disabled=true;btn.textContent='校验中…';
   try{
-    const r=await call('takeover_manual',{token:v});
+    const school=(selSchool&&selSchool.schoolCode)||(session&&session.school_code)||'';
+    const r=await call('takeover_manual',{token:v,school_code:school});
     tk.job=r;
     if(r.status==='done'){tk.err='';tk.manual='';tkShow('result');return;}
     tk.err=r.manual_error||'token 没通过校验';
@@ -2779,6 +2811,8 @@ function tkRender(){
   const body=$('tk-body'),foot=$('tk-foot');
   if(tk.mode==='guide'){
     body.innerHTML=tkHint('','仅支持安卓设备。需要本机有 adb（平台工具），并让手机处于可调试状态。')
+      +'<div class="set-hint err tk-vivo">VIVO / iQOO 设备注意：需额外打开「允许打印详细日志」，否则系统会过滤调试日志、读不到 token。'
+      +'设置方法：拨号盘输入 *#*#112#*#* → 选择「常规 / General」→ 开始记录；部分机型在「开发者选项」里打开「日志记录器 / 详细日志」开关。</div>'
       +'<ol class="tk-tut">'+TK_TUTORIAL.map(t=>`<li>${esc(t)}</li>`).join('')+'</ol>'
       +tkHint('warn','接管后本机会使用真机的设备身份，请勿再用其他客户端频繁换设备。')
       +tkManualHtml();
@@ -2824,22 +2858,28 @@ function tkRender(){
 }
 function tkMask(t){return t?String(t).slice(0,6)+'…'+String(t).slice(-4):'';}
 function tkPaint(snap){tk.job=snap;tkRender();}
+let tkTickSerial=0;
 async function tkStart(){
+  const serial=++tkTickSerial;
   let err='';
   const school=(selSchool&&selSchool.schoolCode)||(session&&session.school_code)||'';
-  try{tk.job=await call('takeover_start',{clear_log:tk.clear,school_code:school});}
+  try{const snap=await call('takeover_start',{clear_log:tk.clear,school_code:school});if(serial===tkTickSerial)tk.job=snap;}
   catch(e){err=e.message;}
+  if(serial!==tkTickSerial)return;
   if(tk.timer)clearInterval(tk.timer);
   tk.timer=setInterval(tkTick,900);
   tkShow('run',err);
 }
 async function tkTick(){
+  const serial=tkTickSerial;
   let s;
   try{s=await call('takeover_poll');}
   catch(e){
+    if(serial!==tkTickSerial)return;
     if(tk.timer){clearInterval(tk.timer);tk.timer=null;}
     return tkShow('guide',e.message);
   }
+  if(serial!==tkTickSerial)return;
   tk.job=s;
   if(s.status==='running')return tkRender();
   if(tk.timer){clearInterval(tk.timer);tk.timer=null;}
@@ -2847,6 +2887,8 @@ async function tkTick(){
   tkShow('guide',s.error||'已取消');
 }
 async function tkCancel(){
+  tkTickSerial++;
+  if(tk.timer){clearInterval(tk.timer);tk.timer=null;}
   try{tkPaint(await call('takeover_cancel'));}catch(e){tk.err=e.message;}
 }
 async function tkInstallAdb(){
@@ -2888,18 +2930,39 @@ function flash(btn,text){
   const old=btn.textContent;btn.textContent=text;btn.disabled=true;
   setTimeout(()=>{btn.textContent=old;btn.disabled=false;},1200);
 }
+let trackHintSerial=0;
 async function refreshTrackHint(){
   const hint=$('track-hint'),btn=$('btn-track-draw');
+  const serial=++trackHintSerial;
   const areas=((session&&session.run_areas)||[]).map(a=>a.raName||'').filter(Boolean);
-  if(!areas.length)return hint.hidden=btn.hidden=true;
+  if(!areas.length){hint.hidden=btn.hidden=true;return;}
+  const account=session?`${session.school_code}:${session.user}`:'';
   let d;
   try{d=await call('track_status',{school_code:session.school_code,ra_names:areas});}
-  catch(e){return hint.hidden=btn.hidden=true;}
-  if(!d.missing||!d.missing.length)return hint.hidden=btn.hidden=true;
-  hint.textContent=`${d.missing.length} 个跑区还没有轨迹文件：${d.missing.join('、')}。跑步前请先绘制并保存。`;
+  catch(e){
+    if(serial===trackHintSerial){hint.hidden=btn.hidden=true;}
+    return;
+  }
+  if(serial!==trackHintSerial)return;
+  if(!session||account!==`${session.school_code}:${session.user}`)return;
+  const missing=Array.isArray(d&&d.missing)?d.missing:[];
+  if(!missing.length){hint.hidden=btn.hidden=true;return;}
+  const noFile=Array.isArray(d&&d.no_file)?d.no_file:missing;
+  const unselected=Array.isArray(d&&d.unselected)?d.unselected:[];
+  const parts=[];
+  if(noFile.length)parts.push(`${noFile.length} 个跑区还没有轨迹文件：${noFile.join('、')}。`);
+  if(unselected.length)parts.push(`${unselected.length} 个跑区已有轨迹但未勾选：${unselected.join('、')}。`);
+  hint.textContent=parts.join('')+(noFile.length?'跑步前请先绘制并保存。':'请在主页「选择轨迹」中勾选后再跑步。');
   hint.hidden=btn.hidden=false;
+  btn.textContent=noFile.length?'去绘制轨迹':'去选择轨迹';
+  btn.dataset.action=noFile.length?'draw':'select';
 }
 $('btn-track-draw').addEventListener('click',()=>{
+  const btn=$('btn-track-draw');
+  if(btn.dataset.action==='select'){
+    const pick=$('btn-track-multi');
+    if(pick&&!pick.hidden){pick.click();return;}
+  }
   navGo('draw');
 });
 $('btn-amap-help').addEventListener('click',()=>{
@@ -2953,36 +3016,33 @@ function renderDailyRun(){
   const el=$('daily-run-state');if(!el)return;
   const key=homeMemoryAccount();
   const done=!!key&&readDailyRuns()[key]===localDateKey();
-  const fromServer=dailyRunSource==='server';
-  el.textContent=done?('今日已跑'+(fromServer&&dailyRunCount>1?` · ${dailyRunCount} 次`:'')):'今日未跑';
+  el.textContent=done?'今日已跑':'今日未跑';
   el.classList.toggle('done',done);
-  el.title=dailyRunNote||(fromServer?'按服务器记录判定':'按本机标记判定');
+  el.title='按本机记录判定（不访问服务器）';
 }
-let dailyRunNote='',dailyRunSource='',dailyRunCount=0;
+/* 状态完全在本地判断：先看 localStorage 里的本机标记，再合并后台任务完成时写入的本机 data/daily_runs.json；
+   不请求学校服务器，断网/未登录也能用。 */
 async function syncDailyRun(){
   if(!session)return;
+  const school=session.school_code,user=session.user,key=homeMemoryAccount();
   try{
-    const r=await call('daily_run',{...sportBody(),user:session.user});
-    const key=homeMemoryAccount();
+    const r=await call('daily_run',{school_code:school,user:user});
+    if(!session||homeMemoryAccount()!==key)return;   // 期间切换了账号，旧响应不能写到新账号
     const data=readDailyRuns();
-    if(r&&r.done)data[key]=String(r.date||localDateKey());
+    const today=localDateKey();
+    const localDone=data[key]===today;
+    const fileDone=!!(r&&r.done);
+    if(fileDone||localDone)data[key]=String((r&&r.date)||today);
     else delete data[key];
     try{localStorage.setItem(LS.daily,JSON.stringify(data));}catch(e){}
-    dailyRunNote=r&&r.note?String(r.note):'';
-    dailyRunSource=r&&r.source?String(r.source):'';
-    dailyRunCount=r&&Number(r.count||r.qualified_count||0)||0;
-    renderDailyRun();
-  }catch(e){renderDailyRun();}
+  }catch(e){}
+  renderDailyRun();
 }
 let lastDailyDate=localDateKey();
-setInterval(()=>{renderDailyRun();syncDailyRun();},60000);
+setInterval(()=>{renderDailyRun();},60000);
 setInterval(()=>{
   const k=localDateKey();
-  if(k!==lastDailyDate){
-    lastDailyDate=k;
-    if(session)syncDailyRun();
-    renderDailyRun();
-  }
+  if(k!==lastDailyDate){lastDailyDate=k;renderDailyRun();}
 },15000);
 function readHomeMemory(){
   const all=readHomeMemoryAll();
@@ -3012,6 +3072,7 @@ function currentHomeArea(){
 }
 async function saveTrackSelected(names){
   trackSelectedCache=(names||[]).map(String);
+  trackQuerySerial++;   // 取消进行中的轨迹查询，避免旧勾选/旧列表覆盖刚改的勾选
   renderTrackMultiPanel();
   paintTrackTip();
   if(!session)return;
@@ -3027,6 +3088,7 @@ async function saveTrackSelected(names){
       trackSelectedCache=((r&&r.selected)||[]).map(String);
       renderTrackMultiPanel();
       paintTrackTip();
+      await refreshTrackHint();   // 勾选/取消勾选后同步主页“未勾选轨迹”提醒
     }catch(e){
       if(serial!==trackSaveSerial)return;
       const tip=$('sel-track-tip');
@@ -3075,9 +3137,11 @@ async function refreshHomeTrack(){
     if(readReplayState()){
       try{
         const rs=await call('replay_state',{school_code:session.school_code,user:session.user});
+        if(seq!==trackQuerySerial||!session||account!==`${session.school_code}:${session.user}`||area!==currentHomeArea())return;
         if(!rs||!rs.active)writeReplayState(null);
       }catch(e){}
     }
+    if(seq!==trackQuerySerial)return;
     paintReplayLock();
   }catch(e){
     if(seq!==trackQuerySerial)return;
@@ -3119,7 +3183,7 @@ $('btn-track-done').addEventListener('click',()=>{const p=$('track-multi-panel')
 let replayRecords=[];
 function closeReplayPanel(){const p=$('replay-panel');if(p)p.hidden=true;}
 async function openReplayPanel(){
-  if(!session)return;
+  if(!session||!isActivated())return;
   const panel=$('replay-panel'), list=$('replay-list');
   if(!panel||!list)return;
   panel.hidden=false;
@@ -3154,8 +3218,11 @@ function writeReplayState(state){
 /* 回放模式：锁定「选择轨迹」，只让这一条回放轨迹参与生成；
    想换就再点一次回放按钮，想退出点下面的「取消回放」。 */
 function paintReplayLock(){
-  const state=readReplayState();
+  const active=isActivated();
+  if(!active)writeReplayState(null);
+  const state=active?readReplayState():null;
   const btnTrack=$('btn-track-multi'), btnReplay=$('btn-replay-record');
+  if(btnReplay)btnReplay.hidden=!active;
   const tip=$('sel-track-tip'), clear=$('replay-clear');
   if(state&&(state.label||state.name)){
     if(btnTrack){
@@ -3178,7 +3245,7 @@ function paintReplayLock(){
   }
 }
 async function useReplayRecord(index){
-  if(replayBusy||!session)return;
+  if(replayBusy||!session||!isActivated())return;
   const rec=replayRecords[index];
   if(!rec)return;
   const areas=session.run_areas||[];
@@ -3247,6 +3314,7 @@ function saveHomeMemory(){
   };
   try{localStorage.setItem(LS.home,JSON.stringify(all));}catch(e){}
 }
+let homeMemoryRestoring=false;
 function restoreHomeMemory(){
   if(!session)return;
   const mem=readHomeMemory();
@@ -3255,26 +3323,44 @@ function restoreHomeMemory(){
     if(dist&&!dist.disabled)dist.value=4800;
     return;
   }
-  const dist=Number(mem.distance);
-  if(Number.isFinite(dist)&&dist>=1&&dist<=5000)$('in-dist').value=dist;
-  if(mem.speed==='fast'||mem.speed==='slow'){
-    $('sel-speed').value=mem.speed;
-    $('sel-speed').dispatchEvent(new Event('change',{bubbles:true}));
-  }
-  const areaName=String(mem.area_name||'');
-  if(areaName){
-    const areas=session.run_areas||[];
-    const idx=areas.findIndex(a=>String(a.raName||'')===areaName);
-    if(idx>=0){
-      $('sel-area').value=String(idx);
-      $('sel-area').dispatchEvent(new Event('change',{bubbles:true}));
+  homeMemoryRestoring=true;
+  try{
+    const dist=Number(mem.distance);
+    if(Number.isFinite(dist)&&dist>=1&&dist<=5000)$('in-dist').value=dist;
+    if(mem.speed==='fast'||mem.speed==='slow'){
+      $('sel-speed').value=mem.speed;
+      $('sel-speed').dispatchEvent(new Event('change',{bubbles:true}));
     }
-  }
+    const areaName=String(mem.area_name||'');
+    if(areaName){
+      const areas=session.run_areas||[];
+      const idx=areas.findIndex(a=>String(a.raName||'')===areaName);
+      if(idx>=0){
+        $('sel-area').value=String(idx);
+        $('sel-area').dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    }
+  }finally{homeMemoryRestoring=false;}
 }
 function applySession(){
-  setTimeout(refreshHomeTrack,0);   // 会话就绪后按当前跑区刷一次轨迹下拉
   if(!session){document.body.classList.remove('has-session');return;}
   document.body.classList.add('has-session');
+  // 切账号/重登先清掉上一账号的轨迹与参数缓存，避免旧提示、旧勾选残留到新会话加载完
+  trackFilesCache=[];trackSelectedCache=[];trackQuerySerial++;runOpts=null;
+  try{recReasonCache.clear();}catch(e){}
+  recMonth=0;
+  // 同时停掉上一个账号的任务轮询并复位进度，避免旧任务状态继续显示在新账号主页
+  pollSerial++;
+  if(pollTimer){clearInterval(pollTimer);pollTimer=null;}
+  const oldRunBtn=$('btn-yunrun');if(oldRunBtn)oldRunBtn.disabled=false;
+  const oldRunState=$('run-state');if(oldRunState)oldRunState.textContent='空闲';
+  const oldRunSub=$('run-state-sub');if(oldRunSub)oldRunSub.textContent='等待提交任务';
+  const oldKvTask=$('kv-task');if(oldKvTask)oldKvTask.textContent='—';
+  try{setRing(0);}catch(e){}
+  const oldHint=$('track-hint'),oldDraw=$('btn-track-draw'),oldMulti=$('btn-track-multi');
+  if(oldHint)oldHint.hidden=true;if(oldDraw)oldDraw.hidden=true;if(oldMulti)oldMulti.hidden=true;
+  renderTrackMultiPanel();
+  const oldTip=$('sel-track-tip');if(oldTip)oldTip.textContent='读取轨迹中…';
   const name=session.realName||session.nickName||session.studentId||session.user||'我';
   $('run-hi').textContent='你好，'+name;
   $('run-sub').textContent=[session.school,session.className].filter(Boolean).join(' · ')||'已登录';
@@ -3292,16 +3378,22 @@ function applySession(){
   renderDailyRun();
   syncDailyRun();
   renderFaces();
-  refreshFaceCount();
   loadStats();
   loadRunOptions(false);
 }
 
 /* ── 统计 ── */
+let statsSerial=0;
 async function loadStats(){
   if(!session)return;
+  const serial=++statsSerial;
+  const account=`${session.school_code}:${session.user}`;
+  const areaValue=String(($('sel-area')&&$('sel-area').value)||'0');
   try{
     const d=await call('sport_info',sportBody());
+    // 切账号/切跑区/连续刷新时只认最后一次请求，旧响应不能覆盖新统计
+    if(serial!==statsSerial||!session||`${session.school_code}:${session.user}`!==account)return;
+    if(String(($('sel-area')&&$('sel-area').value)||'0')!==areaValue)return;
     const st=d.stat||d.data||{};
     const q=st.qualifiedCount??'—',tg=st.raTargetNum??'—';
     const recs=(d.records&&d.records.data)||{};
@@ -3370,7 +3462,7 @@ function areaChanged(){
   $('kv-target').textContent=min+'~'+max+' km';
   $('in-dist').placeholder='建议 '+(min*1000|0)+'~'+(max*1000|0)+' 米';
 }
-$('sel-area').addEventListener('change',()=>{areaChanged();loadStats();refreshHomeTrack();});
+$('sel-area').addEventListener('change',()=>{areaChanged();if(homeMemoryRestoring)return;loadStats();refreshHomeTrack();});
 $('sel-area').addEventListener('change',saveHomeMemory);
 $('sel-speed').addEventListener('change',saveHomeMemory);
 $('in-dist').addEventListener('input',()=>{$('in-dist').dataset.autofill='';saveHomeMemory();});
@@ -3384,7 +3476,6 @@ $('btn-yunrun').addEventListener('click',async()=>{
   if(!area){note.className='task-note err';note.textContent='请先选择跑区';return;}
   saveHomeMemory();
   btn.disabled=true;
-  beginRunOutputPanel();
   try{
     const body={
       ...sportBody(),
@@ -3392,7 +3483,7 @@ $('btn-yunrun').addEventListener('click',async()=>{
       ra_name:area,
       fast:$('sel-speed').value==='fast',
       background:true,
-      use_replay:!!readReplayState(),
+      use_replay:isActivated()&&!!readReplayState(),
       track_files:currentTrackMulti(),
     };
     // 跑步参数（配速/步频/步幅/拟真风格）：后台再用本机文件兜底
@@ -3408,7 +3499,7 @@ $('btn-yunrun').addEventListener('click',async()=>{
     $('kv-task').textContent=String(d.task_id).slice(0,8);
     note.textContent='任务已创建，等待后台开始…';
     startPoll(String(d.task_id));
-  }catch(e){note.className='task-note err';note.textContent=e.message;finishRunOutputPanel();}
+  }catch(e){note.className='task-note err';note.textContent=e.message;}
   finally{if(!pollTimer)btn.disabled=false;}
 });
 function nearestDrPointIndex(lng,lat){
@@ -3528,16 +3619,21 @@ function renderTaskProgress(t){
   }
 }
 function startPoll(taskId){
-  beginRunOutputPanel();
   $('btn-yunrun').disabled=true;
   const pollUser=session?String(session.user||''):'';
   const pollSchool=session?String(session.school_code||''):'';
+  const pollAccount=`${pollSchool}:${pollUser}`;
   clearInterval(pollTimer);const serial=++pollSerial;let ticks=0;
   pollTimer=setInterval(async()=>{
     ticks++;
     try{
       const t=await call('task',{task_id:taskId});
       if(serial!==pollSerial)return;
+      if(!session||`${session.school_code}:${session.user}`!==pollAccount){
+        clearInterval(pollTimer);pollTimer=null;$('btn-yunrun').disabled=false;
+        recoverActiveTasks();
+        return;
+      }
       renderTaskProgress(t);
       if(t.status==='done'||t.status==='failed'){
         if(t.status==='done')markDailyDone(t.user||pollUser,pollSchool);
@@ -3545,11 +3641,11 @@ function startPoll(taskId){
         $('btn-yunrun').disabled=false;
         $('run-note').className='task-note';$('run-note').textContent=t.result||'任务结束';
         loadStats();
-        finishRunOutputPanel();
+        if(lastView==='rec')loadRecords();   // 正在看记录页时立刻刷新，不用切走再回来
       }
     }catch(e){
       if(serial!==pollSerial)return;
-      if(ticks>3){clearInterval(pollTimer);pollTimer=null;$('btn-yunrun').disabled=false;finishRunOutputPanel();}
+      if(ticks>3){clearInterval(pollTimer);pollTimer=null;$('btn-yunrun').disabled=false;}
     }
   },2000);
 }
@@ -3567,15 +3663,18 @@ async function recoverActiveTasks(){
 }
 
 /* ── 记录页（have_yd_info → crsReocordInfoList） ── */
-let recMonths=[],recMonth=0;
+let recMonths=[],recMonth=0,recordsSerial=0;
 async function loadRecords(){
   const box=$('rec-list');
   if(!session){box.innerHTML='<div class="empty-tip">登录后查看真实记录</div>';return;}
+  const serial=++recordsSerial;
+  const account=`${session.school_code}:${session.user}`;
   // 以前每次进记录页都把列表清成"加载中…"，网慢一点整块就空白闪一下。
   // 现在只有列表本来就是空的才显示占位，否则让它原地待着，数据回来再整体替换。
   if(!box.children.length)box.innerHTML='<div class="empty-tip">加载中…</div>';
   try{
     const d=await call('have_yd_info',sportBody());
+    if(serial!==recordsSerial||!session||`${session.school_code}:${session.user}`!==account)return;
     const data=d.data||{};
     $('rec-sumkm').innerHTML=esc(data.sumKm??'—')+'<i>km</i>';
     $('rec-sumnum').textContent=data.sumNumber??'—';
@@ -3585,7 +3684,10 @@ async function loadRecords(){
     $('mchips').innerHTML=recMonths.map((m,i)=>`<button class="mchip${i===recMonth?' on':''}" data-m="${i}">${esc(m.year)}-${esc(m.month)}</button>`).join('');
     document.querySelectorAll('.mchip').forEach(b=>b.addEventListener('click',()=>{recMonth=Number(b.dataset.m);renderMonth();}));
     renderMonth();
-  }catch(e){box.innerHTML='<div class="empty-tip">加载失败：'+esc(e.message)+'</div>';}
+  }catch(e){
+    if(serial!==recordsSerial)return;
+    box.innerHTML='<div class="empty-tip">加载失败：'+esc(e.message)+'</div>';
+  }
 }
 /* 列表接口不返回不合格原因；详情接口的 noQualifiedReason 才可靠。
    对不合格记录按需补读一次详情，避免整页请求所有记录。 */
@@ -3650,7 +3752,9 @@ function renderMonth(){
 $('btn-refresh-rec').addEventListener('click',()=>{recMonth=0;loadRecords();});
 
 /* ── 详情页（run_record_detail + 高德轨迹） ── */
+let detailSerial=0;
 async function openDetail(rec){
+  const serial=++detailSerial;
   show('detail');
   const ok=rec.isQualified==='1',why=ok?'':recReason(rec);
   $('dt-km').innerHTML=esc(rec.recordMileage??'—')+'<i>公里</i>';
@@ -3663,6 +3767,7 @@ async function openDetail(rec){
   $('dt-msg').textContent='加载中…';$('dt-msg').className='dt-msg';
   try{
     const d=await call('run_record_detail',{...sportBody(),record_id:rec.id});
+    if(serial!==detailSerial)return;
     const r=d.data||{};
     $('dt-start').textContent='开始时间: '+(r.recordStartTime||rec.recordEndTime||'');
     const series=recordSpeedSeries(r);
@@ -3680,7 +3785,10 @@ async function openDetail(rec){
     $('dt-msg').textContent=ok?'您已完成本次健跑,请继续加油!':(detailWhy?'不合格原因：'+detailWhy:(clone&&clone!=='0'?'疑似克隆检测标记':'本次成绩未达标（平台未返回不合格原因）'));
     $('dt-msg').className='dt-msg'+(ok?'':' no');
     renderDetailMap(r,series);
-  }catch(e){$('dt-msg').textContent='详情加载失败：'+e.message;$('dt-msg').className='dt-msg no';}
+  }catch(e){
+    if(serial!==detailSerial)return;
+    $('dt-msg').textContent='详情加载失败：'+e.message;$('dt-msg').className='dt-msg no';
+  }
 }
 $('btn-dt-back').addEventListener('click',()=>show('rec'));
 function fmtDur(sec){
@@ -3789,11 +3897,14 @@ function renderCadenceChart(r,cad){
     </svg>
     <div style="font-size:10.5px;color:var(--muted);margin-top:2px">平台按 2 秒整数打点，逐点步频是 150/120 这种阶梯；上图用 10 秒窗口平滑，平均步频按整场步数÷时间算</div>`;
 }
+let detailMapSerial=0;
 async function renderDetailMap(r,series){
+  const serial=++detailMapSerial;
   const box=$('dt-map-box');
   mapClear(box);
   let map;
-  try{map=await ensureMap('dt');}catch(e){mapErr(box,e.message);return;}
+  try{map=await ensureMap('dt');}catch(e){if(serial===detailMapSerial)mapErr(box,e.message);return;}
+  if(serial!==detailMapSerial)return;   // 连续打开不同记录时旧记录的轨迹不能再叠到新详情上
   if(dtOverlays.length){map.remove(dtOverlays);dtOverlays=[];}
   const pts=(r.pointsList||[]).map(p=>{const[lng,lat]=String(p.point).split(',').map(Number);
     return{lng,lat,m:Number(p.runMileage),t:Number(p.runTime)};})
@@ -3856,15 +3967,16 @@ function updateFaceHint(){
   h.className='set-hint';
   h.textContent=faceActive?('当前方案「'+faceActive+'」，共 '+(current?current.photos.length:0)+' 张照片。'):'请先新建一个人脸方案，再向方案里添加照片。';
 }
-async function refreshFaceCount(){
-  try{const r=await call('face_list',{profile:faceActive});faceCount=(r&&r.photos?r.photos.length:0);}catch(e){}
-}
+let faceRenderSerial=0;
 async function renderFaces(){
   const box=$('fthumbs');
+  const serial=++faceRenderSerial;
   let r;
-  try{r=await call('face_list',{profile:faceActive});}catch(e){box.textContent=e.message;return;}
+  try{r=await call('face_list',{profile:faceActive});}
+  catch(e){if(serial===faceRenderSerial)box.textContent=e.message;return;}
+  if(serial!==faceRenderSerial)return;   // 连续切方案/增删照片时只认最后一次刷新
   faceProfiles=r.profiles||[];faceActive=r.active||'';
-  const photos=(r.photos||[]);faceCount=photos.length;
+  const photos=(r.photos||[]);
   const sel=$('face-profile');
   sel.innerHTML=faceProfiles.map(p=>`<option value="${esc(p.name)}"${p.name===faceActive?' selected':''}>${esc(p.name)}（${p.photos.length} 张）</option>`).join('')||'<option value="">暂无方案</option>';
   box.innerHTML=photos.map((ph,i)=>
@@ -3875,7 +3987,8 @@ async function renderFaces(){
   });
   box.querySelectorAll('.del').forEach(b=>b.addEventListener('click',async()=>{
     if(!window.confirm('从当前方案移除这张照片？文件和其他方案中的照片会保留。'))return;
-    try{await call('face_profile_photo_remove',{profile:faceActive,name:b.dataset.n});}catch(e){$('face-hint').textContent=e.message;}
+    try{await call('face_profile_photo_remove',{profile:faceActive,name:b.dataset.n});}
+    catch(e){$('face-hint').textContent=e.message;return;}
     await renderFaces();updateFaceHint();
   }));
   updateFaceHint();
@@ -3932,7 +4045,7 @@ $('in-faces').addEventListener('change',async e=>{
       if(r&&r.warning)warns.push(r.warning);
     }catch(err){errs.push(err.message);}
   }
-  renderFaces();
+  await renderFaces();
   const h=$('face-hint');
   if(errs.length){h.className='set-hint err';h.textContent='未通过质检（'+errs.length+' 张）：'+errs.join('；');return;}
   if(warns.length){h.className='set-hint warn';h.textContent='已保存，但'+warns[0]+'（真机会再压一次，不影响提交）。';return;}
@@ -3978,15 +4091,23 @@ async function initDrawView(){
 }
 function drFenceLoaded(){return drFence.length>2||drCps.length>0;}
 $('dr-area').addEventListener('change',async()=>{drHealthDefects=[];drClearHealthMarkers();drReset();await drawFence();await queryTrack();});
+let drawFenceSerial=0;
 async function drawFence(){
+  const serial=++drawFenceSerial;
   const a=(session?.run_areas||[])[Number($('dr-area').value)];
   if(!a)return;
-  $('dr-name').value=a.raName||'';
+  const areaName=String(a.raName||'');
+  $('dr-name').value=areaName;
   const drBox=$('dr-map-box');
   mapClear(drBox);
   drHealthMarkers=[];
   let map;
-  try{map=await ensureMap('dr');}catch(e){mapErr(drBox,e.message);$('dr-hud').textContent='地图不可用';return;}
+  try{map=await ensureMap('dr');}catch(e){
+    if(serial===drawFenceSerial){mapErr(drBox,e.message);$('dr-hud').textContent='地图不可用';}
+    return;
+  }
+  if(serial!==drawFenceSerial)return;   // 地图加载期间切了跑区，旧围栏不能再画到新跑区上
+  if(String(((session?.run_areas||[])[Number($('dr-area').value)]||{}).raName||'')!==areaName)return;
   if(drFenceOverlays.length){map.remove(drFenceOverlays);}
   drFenceOverlays=[];drFence=[];drCps=[];
   const parse=s=>String(s||'').split('|').map(v=>{const[lng,lat]=v.split(',').map(Number);return[lng,lat];}).filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1]));
@@ -4014,13 +4135,18 @@ async function queryTrack(file=''){
     const files=Array.isArray(q.files)?q.files:[];
     const count=Number(q.count)||files.length||(q.found?1:0);
     const sel=$('dr-track-select');
+    // 未激活时每个跑区只保留一条轨迹：后端按开关返回 can_create_track，达到上限后不再提供“新建”选项；激活后自动恢复多轨迹。
+    const areaFiles=Array.isArray(q.area_files)?q.area_files:files;
+    const canCreateNew=q.can_create_track!==undefined?!!q.can_create_track:(isActivated()||areaFiles.length===0);
     if(sel){
-      sel.innerHTML='<option value="">＋ 新建轨迹</option>'+files.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join('');
+      sel.innerHTML=(canCreateNew?'<option value="">＋ 新建轨迹</option>':'')+files.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join('');
     }
-    syncTrackSelectLabel();
     const autoFirst=!file&&!drPoints.length&&q.found&&q.file;
-    const chosen=file||(autoFirst?q.file:drCurrentTrack);
-    if(sel)sel.value=files.includes(chosen)?chosen:'';
+    let chosen=file||(autoFirst?q.file:drCurrentTrack);
+    if(sel){
+      if(!files.includes(chosen))chosen=(!canCreateNew&&areaFiles.length)?areaFiles[0]:'';
+      sel.value=chosen;
+    }
     syncTrackSelectLabel();
     $('draw-found').textContent=q.found?('已有 '+count+' 条'):'暂无轨迹';
     $('draw-found').className='pill '+(q.found?'ok':'gold');
@@ -4412,6 +4538,7 @@ $('btn-logout').addEventListener('click',async()=>{
 /* ── 跑步参数：配速 / 步频 / 步幅 + 拟真风格 ── */
 let runOpts=null;
 let runOptSchool='';
+let runOptionsSerial=0;
 const RUN_OPT_DEFAULT={
   pace_range_min_per_km:[6.8,8.2],
   cadence_range_spm:[132,150],
@@ -4492,15 +4619,18 @@ function renderRunOptSchools(){
   if(hint)hint.textContent=`当前编辑：${runOptSchoolLabel(runOptSchool)}。各学校参数独立保存，切换学校不会影响其他学校。`;
 }
 async function loadRunOptions(fill){
+  const serial=++runOptionsSerial;
+  const code=String(runOptSchool||(session&&session.school_code)||'');
   try{
-    const code=String(runOptSchool||(session&&session.school_code)||'');
     runOptSchool=code;
     renderRunOptSchools();
     const o=await call('run_options_get',{school_code:code});
+    if(serial!==runOptionsSerial)return;   // 连续切学校时旧响应不能覆盖当前参数
+    if(String(runOptSchool||(session&&session.school_code)||'')!==code)return;
     runOpts=o;
     if(fill)fillRunOptions(o);
   }
-  catch(e){if(fill)runOptNote('读取失败：'+esc(e.message));}
+  catch(e){if(serial===runOptionsSerial&&fill)runOptNote('读取失败：'+esc(e.message));}
 }
 $('run-opt-school').addEventListener('change',async()=>{
   runOptSchool=$('run-opt-school').value||'';
@@ -4511,6 +4641,7 @@ $('btn-run-opt-save').addEventListener('click',async()=>{
   const btn=$('btn-run-opt-save');btn.disabled=true;btn.textContent='保存中…';
   try{
     const o=await call('run_options_save',{...readRunOptions(),school_code:runOptSchool||session&&session.school_code||''});
+    runOptionsSerial++;
     fillRunOptions(o,'已保存，下一次跑步就按这套参数生成。');
   }catch(e){runOptNote('保存失败：'+esc(e.message),'err');}
   finally{btn.disabled=false;btn.textContent='保存参数';}
@@ -4519,6 +4650,7 @@ $('btn-run-opt-reset').addEventListener('click',async()=>{
   const btn=$('btn-run-opt-reset');btn.disabled=true;btn.textContent='恢复中…';
   try{
     const o=await call('run_options_save',{...RUN_OPT_DEFAULT,school_code:runOptSchool||session&&session.school_code||''});
+    runOptionsSerial++;
     fillRunOptions(o,'已恢复默认参数。');
   }catch(e){runOptNote('恢复失败：'+esc(e.message),'err');}
   finally{btn.disabled=false;btn.textContent='恢复默认';}
@@ -4587,7 +4719,7 @@ async function loadLogsPage(options={}){
       pageLogCleared?'（已清空当前显示，等待新日志…）':((d&&d.message)||'（日志是空的）'));
     if(head)head.hidden=false;
     const fileLabel=$('log-page-file');
-    if(fileLabel){fileLabel.textContent=(d&&d.file)||'logs/app.log';fileLabel.title=(d&&d.file)||'';}
+    if(fileLabel){fileLabel.textContent=(d&&d.file)||'data/logs/app.log';fileLabel.title=(d&&d.file)||'';}
     $('log-page-size').textContent=((d&&d.total)?Math.round(d.total/1024)+' KB':'0 KB');
     if(d&&d.file&&d.offset!=null&&Number.isFinite(serverOffset)){
       pageLogOffset=serverOffset;pageLogFileId=fileId;
@@ -4664,8 +4796,6 @@ function applyTheme(){
   document.body.classList.toggle('dark',dark);
   const buttons=document.querySelectorAll('#seg-theme button');
   if(buttons.length)buttons.forEach(b=>b.classList.toggle('on',b.dataset.t===(dark?'dark':'light')));
-  const h=$('theme-hint');
-  if(h)h.textContent=dark?'深色：深灰背景与深色卡片。':'浅色：浅灰背景与白色卡片。';
   const tb=$('btn-theme-toggle');
   if(tb){tb.title=dark?'切换到浅色':'切换到深色';tb.setAttribute('aria-label',dark?'切换到浅色':'切换到深色');}
 }
@@ -4681,15 +4811,24 @@ if(window.matchMedia){
 applyTheme();
 
 /* ── 启动不再弹出使用提示；激活成功或已激活时直接进入登录页 ── */
-function agreementAccepted(){return true;}
-function showAgreement(){const m=$('agree-mask');if(m)m.hidden=true;}
-function hideAgreement(){const m=$('agree-mask');if(m)m.hidden=true;}
-
 /* ── 设备激活：本机机器码、加群获取、离线验签；实名水印信息由原登录结果自动获取 ── */
 function agSetError(msg){
   const box=$('ag-error');if(!box)return;
   box.textContent=msg||'';
   box.classList.toggle('show',!!msg);
+}
+function isActivated(){return !!(licenseState&&licenseState.activated);}
+function applyActivationUi(){
+  const active=isActivated();
+  const rb=$('btn-replay-record');
+  if(rb)rb.hidden=!active;
+  if(!active){
+    const panel=$('replay-panel');if(panel)panel.hidden=true;
+    if(readReplayState()){
+      writeReplayState(null);
+      if(typeof paintReplayLock==='function')paintReplayLock();
+    }
+  }
 }
 function agRenderStatus(st){
   if(!st)return;
@@ -4699,16 +4838,21 @@ function agRenderStatus(st){
   const badge=$('ag-state-badge');
   const sub=$('ag-subtitle');
   const notice=$('ag-notice');
-  if(st.expired){
+  if(st.activated){
+    if(badge){badge.textContent='已激活';badge.className='ag-badge ok';}
+    if(notice){notice.textContent='';notice.classList.remove('show');}
+    if(sub)sub.textContent='当前设备已激活'+(st.expires_at_text?'，有效期至 '+st.expires_at_text:'')+'。';
+  }else if(st.expired){
     if(badge){badge.textContent='已过期';badge.className='ag-badge expired';}
     if(notice){
       notice.textContent=(st.reason||'激活已过期，请重新加群获取激活码')+(st.expires_at_text?'（原到期时间：'+st.expires_at_text+'）':'');
       notice.classList.add('show');
     }
-    if(sub)sub.textContent='当前设备的激活已过期。请复制机器码重新加群获取激活码，再输入新的激活码。';
+    if(sub)sub.textContent='当前设备的激活已过期，可继续使用，但会限制部分功能。';
   }else{
     if(badge){badge.textContent='未激活';badge.className='ag-badge';}
     if(notice){notice.textContent='';notice.classList.remove('show');}
+    if(sub)sub.textContent='当前设备尚未激活，可继续使用，但会限制部分功能。';
   }
   const groupText=$('ag-group-text');
   if(groupText){
@@ -4727,16 +4871,15 @@ function agRenderStatus(st){
       openBtn.removeAttribute('data-url');
     }
   }
+  applyActivationUi();
 }
 function agShowGate(){
   const gate=$('ag-gate');if(!gate)return;
   gate.hidden=false;
-  document.body.classList.add('ag-locked');
 }
 function agHideGate(){
   const gate=$('ag-gate');if(!gate)return;
   gate.hidden=true;
-  document.body.classList.remove('ag-locked');
   const stage=document.querySelector('.stage');
   if(stage){stage.removeAttribute('aria-hidden');stage.inert=false;}
 }
@@ -4773,6 +4916,13 @@ async function agActivate(){
     licenseState=st;
     if(codeEl)codeEl.value='';
     agHideGate();
+    applyActivationUi();
+    paintReplayLock();
+    // 激活会放开“每跑区新建轨迹”等限制；正在绘制页时立刻刷新下拉选项
+    if(lastView==='draw'&&typeof queryTrack==='function'){
+      const cur=$('dr-track-select');
+      try{await queryTrack(cur?cur.value||'':'');}catch(e){}
+    }
     boot();
   }catch(e){
     agSetError((e&&e.message)||'激活失败，请稍后重试');
@@ -4784,21 +4934,28 @@ async function agActivate(){
 async function initActivation(){
   agSetError('');
   try{
+    // 主程序若已从本机设备缓存读到机器码，会在页面脚本前注入，首帧直接显示，不再等 RPC。
+    const pre=window.__FXXK_DEVICE_PRELOAD__;
+    if(pre&&pre.machine_code&&String(pre.machine_code).indexOf('FXYD-')===0){
+      const el=$('ag-machine-code');if(el)el.textContent=String(pre.machine_code);
+    }
     const st=await call('activation_status');
     if(st&&st.activated){
       licenseState=st;
       agHideGate();
-      boot();
-      return;
+    }else{
+      agRenderStatus(st);
+      agShowGate();
+      const btn=$('ag-activate');if(btn)btn.disabled=false;
     }
-    agRenderStatus(st);
-    agShowGate();
-    const btn=$('ag-activate');if(btn)btn.disabled=false;
   }catch(e){
     agSetError('读取设备激活信息失败：'+((e&&e.message)||e));
     const code=$('ag-machine-code');if(code)code.textContent='读取失败，请重启程序';
     const btn=$('ag-activate');if(btn)btn.disabled=true;
+    agShowGate();
   }
+  applyActivationUi();
+  boot();
 }
 if($('ag-copy-machine'))$('ag-copy-machine').addEventListener('click',agCopyMachine);
 if($('ag-activate'))$('ag-activate').addEventListener('click',agActivate);
@@ -4808,6 +4965,16 @@ if($('ag-open-group'))$('ag-open-group').addEventListener('click',()=>{
   if(!url)return;
   if(nativeOpenUrl)nativeOpenUrl(url);
   else window.open(url,'_blank','noopener');
+});
+if($('ag-close'))$('ag-close').addEventListener('click',agHideGate);
+if($('ag-gate'))$('ag-gate').addEventListener('click',ev=>{if(ev.target&&ev.target.id==='ag-gate')agHideGate();});
+if($('btn-activation'))$('btn-activation').addEventListener('click',async()=>{
+  agSetError('');
+  try{const st=await call('activation_status');agRenderStatus(st);}catch(e){}
+  agShowGate();
+});
+document.addEventListener('keydown',ev=>{
+  if(ev.key==='Escape'){const gate=$('ag-gate');if(gate&&!gate.hidden)agHideGate();}
 });
 
 /* ── 启动：自动登录刷新 ── */
@@ -4837,7 +5004,6 @@ async function init(){
 }
 function boot(){
   if(fxxkyunyundongBooted)return;
-  if(!licenseState||!licenseState.activated)return;
   fxxkyunyundongBooted=true;init();
 }
 document.addEventListener('pywebviewready',function(ev){

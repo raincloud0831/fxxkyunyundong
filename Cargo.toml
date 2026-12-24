@@ -1,0 +1,60 @@
+[package]
+name = "fxxkyunyundong"
+version = "3.1.0"
+edition = "2021"
+description = "Pure Rust desktop client for fxxkyunyundong (tao/wry desktop shell + native backend core)"
+
+[features]
+default = []
+# 管理员端签发工具不随公开仓库分发；本地存在 src/bin/issuer.rs 时启用此特性构建。
+admin-issuer = []
+
+[lib]
+name = "fxxkyunyundong"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fxxkyunyundong"
+path = "src/main.rs"
+
+[[bin]]
+name = "fxxkyunyundong-issuer"
+path = "src/bin/issuer.rs"
+required-features = ["admin-issuer"]
+
+[dependencies]
+wry = { version = "0.48.0", default-features = false, features = ["protocol"] }
+tao = "0.31.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+md5 = "0.7"
+hex = "0.4"
+rand = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sm2 = "0.14"
+getrandom = "0.4"
+sm4 = "0.5"
+flate2 = "1"
+ureq = { version = "2", features = ["gzip", "json"] }
+open = "5"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security_Cryptography",
+  "Win32_System_DataExchange",
+  "Win32_System_Console",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_Storage_FileSystem",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

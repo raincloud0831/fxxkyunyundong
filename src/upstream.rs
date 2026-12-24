@@ -1,0 +1,1879 @@
+//! 上游云运动平台协议：SM4/SM2 加密请求、学校列表、登录、跑步上报与人脸接口。
+//!
+//! 与原 Python 版 `upstream.py` 字段、路径、重试策略保持一致，但全部改为同步阻塞实现，
+//! 由上层（后台任务线程 / 工作线程池）调用，绝不在界面线程上执行网络请求。
+
+use crate::error::{AppError, AppResult};
+use crate::{log_error, log_info, log_warn};
+use crate::track;
+use base64::Engine;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use rand::seq::SliceRandom;
+use rand::Rng;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const VERSION_BASELINE: &str = "3.6.7";
+pub const DEVICE_MODELS: [&str; 10] = [
+    "vivo(V2366GA)",
+    "vivo(V2415A)",
+    "vivo(V2509A)",
+    "Xiaomi(24129PN74C)",
+    "Xiaomi(25019PNF3C)",
+    "Xiaomi(25113PN0EC)",
+    "Redmi(2407FRK8EC)",
+    "Redmi(2510DRK44C)",
+    "OPPO(PKZ110)",
+    "iQOO(V2307A)",
+];
+const PUBLIC_KEY_B64: &str =
+    "BDdKFsuBf51UObke1pEgfER17biBg/5r8slqE4s8oOa8lVesWgIUxsRc+AmZ72GcuJ56f7avnyJe3CJY4n00LU4=";
+pub const SCHOOL_LIST_URL: &str = "https://sports.aiyyd.com:9011/api/app/lisshtcool";
+const FACE_REQUEST_MAX: usize = 3;
+const FACE_RETRY_WAIT_S: f64 = 2.0;
+const CONNECT_TIMEOUT_S: u64 = 10;
+const READ_TIMEOUT_S: u64 = 30;
+const WRITE_PATHS: [&str; 7] = [
+    "/run/start",
+    "/run/splitPointCheating",
+    "/run/isStandard",
+    "/run/finish",
+    "/run/appFace/runFaceInfo",
+    "/run/appFace/runFaceInfoComparison",
+    "/run/getRlStatus",
+];
+
+fn version_cell() -> &'static Mutex<String> {
+    static V: OnceLock<Mutex<String>> = OnceLock::new();
+    V.get_or_init(|| Mutex::new(VERSION_BASELINE.to_string()))
+}
+
+/// 当前上报版本（可在设置页热改，与原 Python 版 `upstream.VERSION` 对应）。
+pub fn version() -> String {
+    version_cell()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|e| e.into_inner().clone())
+}
+
+pub fn set_version(value: &str) -> String {
+    let mut g = version_cell().lock().unwrap_or_else(|e| e.into_inner());
+    let old = g.clone();
+    *g = value.to_string();
+    old
+}
+
+pub fn have_device_name() -> String {
+    let idx = rand::thread_rng().gen_range(0..DEVICE_MODELS.len());
+    DEVICE_MODELS[idx].to_string()
+}
+
+// ── 加密 ────────────────────────────────────────────────────────────
+
+fn sm2_key() -> Result<&'static sm2::pke::EncryptingKey, String> {
+    static KEY: OnceLock<Result<sm2::pke::EncryptingKey, String>> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(PUBLIC_KEY_B64)
+            .map_err(|e| format!("公钥 Base64 解析失败：{e}"))?;
+        sm2::pke::EncryptingKey::from_sec1_bytes(&raw).map_err(|e| format!("SM2 公钥无效：{e}"))
+    })
+    .as_ref()
+    .map_err(|e| e.clone())
+}
+
+/// SM2 加密：输出 base64(0x04 || C1 || C3 || C2)，与 gmssl `mode=1` 兼容。
+pub fn encrypt_sm2(plain_text: &str) -> Result<String, String> {
+    let key = sm2_key()?;
+    let cipher = key
+        .encrypt(&mut getrandom::SysRng, plain_text.as_bytes())
+        .map_err(|e| format!("SM2 加密失败：{e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(cipher))
+}
+
+fn pkcs7_pad(data: &[u8]) -> Vec<u8> {
+    let pad = 16 - (data.len() % 16);
+    let mut out = Vec::with_capacity(data.len() + pad);
+    out.extend_from_slice(data);
+    out.extend(std::iter::repeat(pad as u8).take(pad));
+    out
+}
+
+fn pkcs7_unpad(data: &[u8]) -> Vec<u8> {
+    if data.is_empty() || data.len() % 16 != 0 {
+        return data.to_vec();
+    }
+    let pad = *data.last().unwrap_or(&0) as usize;
+    if pad == 0 || pad > 16 || pad > data.len() {
+        return data.to_vec();
+    }
+    if data[data.len() - pad..].iter().any(|b| *b as usize != pad) {
+        return data.to_vec();
+    }
+    data[..data.len() - pad].to_vec()
+}
+
+pub fn encrypt_sm4(value: &[u8], sm_key: &[u8; 16]) -> String {
+    use sm4::cipher::{BlockEncrypt, KeyInit};
+    let cipher = sm4::Sm4::new_from_slice(sm_key).expect("SM4 key size");
+    let padded = pkcs7_pad(value);
+    let mut out = Vec::with_capacity(padded.len());
+    for chunk in padded.chunks(16) {
+        let mut block = sm4::cipher::generic_array::GenericArray::clone_from_slice(chunk);
+        cipher.encrypt_block(&mut block);
+        out.extend_from_slice(&block);
+    }
+    base64::engine::general_purpose::STANDARD.encode(out)
+}
+
+fn parse_json_or_string(text: &str) -> Value {
+    match serde_json::from_str::<Value>(text) {
+        Ok(v) => v,
+        Err(_) => Value::String(text.to_string()),
+    }
+}
+
+pub fn decrypt_sm4(sm4_key: &[u8; 16], data_base64: &str) -> Value {
+    use sm4::cipher::{BlockDecrypt, KeyInit};
+    let trimmed = data_base64.trim();
+    // 上游可能把密文包成 JSON 字符串返回（body 形如 "base64..."）。
+    // 旧 Python 版靠 b64decode 默认忽略引号/空白字符才没暴露；这里先剥掉外层引号，
+    // 再清掉非 base64 字符并补齐 padding，兼容两种返回形态。
+    let inner = if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        serde_json::from_str::<String>(trimmed).unwrap_or_else(|_| trimmed.trim_matches('"').to_string())
+    } else {
+        trimmed.to_string()
+    };
+    let cleaned: String = inner
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-' | '_'))
+        .collect();
+    let mut padded = cleaned.trim_end_matches('=').to_string();
+    while padded.len() % 4 != 0 {
+        padded.push('=');
+    }
+    let raw = match base64::engine::general_purpose::STANDARD.decode(&padded) {
+        Ok(v) if !v.is_empty() && v.len() % 16 == 0 => v,
+        _ => return parse_json_or_string(data_base64),
+    };
+    let cipher = match sm4::Sm4::new_from_slice(sm4_key) {
+        Ok(c) => c,
+        Err(_) => return parse_json_or_string(data_base64),
+    };
+    let mut decrypted = Vec::with_capacity(raw.len());
+    for chunk in raw.chunks(16) {
+        let mut block = sm4::cipher::generic_array::GenericArray::clone_from_slice(chunk);
+        cipher.decrypt_block(&mut block);
+        decrypted.extend_from_slice(&block);
+    }
+    let plain = pkcs7_unpad(&decrypted);
+    let mut text = match String::from_utf8(plain.clone()) {
+        Ok(t) => t,
+        Err(_) => {
+            // 少数接口会先 gzip 再 SM4
+            let mut gz = GzDecoder::new(plain.as_slice());
+            let mut out = String::new();
+            if gz.read_to_string(&mut out).is_ok() {
+                out
+            } else {
+                return parse_json_or_string(data_base64);
+            }
+        }
+    };
+    // Python json.loads 会忽略首尾空白；明文里若残留 NUL/控制尾字节也一并容忍
+    let t = text.trim().trim_end_matches(|c: char| c.is_control()).trim();
+    match serde_json::from_str::<Value>(t) {
+        Ok(v) => v,
+        Err(_) => {
+            text.clear();
+            parse_json_or_string(data_base64)
+        }
+    }
+}
+
+fn random_key_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    rand::thread_rng().fill(&mut buf[..]);
+    hex::encode(buf)
+}
+
+fn generate_sm4_key() -> [u8; 16] {
+    let mut key = [0u8; 16];
+    let hex_key = random_key_hex(16);
+    let raw = hex::decode(hex_key).unwrap_or_default();
+    for (i, b) in raw.iter().take(16).enumerate() {
+        key[i] = *b;
+    }
+    key
+}
+
+pub fn md5_hex(data: &str) -> String {
+    format!("{:x}", md5::compute(data.as_bytes()))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn new_uuid_v4_upper() -> String {
+    let mut b: [u8; 16] = rand::thread_rng().gen();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let raw = hex::encode(b);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &raw[0..8],
+        &raw[8..12],
+        &raw[12..16],
+        &raw[16..20],
+        &raw[20..32]
+    )
+    .to_uppercase()
+}
+
+pub fn requests_headers(uuid: &str, device_name: &str, token: &str) -> Vec<(&'static str, String)> {
+    let utc = now_secs().to_string();
+    let request_uuid = new_uuid_v4_upper();
+    let sign_raw = format!(
+        "platform=android&utc={utc}&uuid={request_uuid}&appsecret=0h1UIfMDSc7piesRINRXXfkE"
+    );
+    vec![
+        ("token", token.to_string()),
+        ("isApp", "app".to_string()),
+        ("deviceId", uuid.to_string()),
+        ("deviceName", device_name.to_string()),
+        ("version", version()),
+        ("sysVersion", "15".to_string()),
+        ("platform", "android".to_string()),
+        ("uuid", request_uuid),
+        ("utc", utc),
+        ("sign", md5_hex(&sign_raw)),
+        ("Content-Type", "application/json; charset=utf-8".to_string()),
+        ("Connection", "Keep-Alive".to_string()),
+        ("Accept-Encoding", "gzip".to_string()),
+        ("User-Agent", "okhttp/4.9.1".to_string()),
+    ]
+}
+
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(CONNECT_TIMEOUT_S))
+            .timeout_read(Duration::from_secs(READ_TIMEOUT_S))
+            .timeout_write(Duration::from_secs(READ_TIMEOUT_S))
+            .build()
+    })
+}
+
+/// 发送 POST，返回 (状态码, 响应文本)；网络层失败返回 Err(text)。
+fn http_post(url: &str, body: &[u8], headers: &[(&str, String)]) -> Result<(u16, String), String> {
+    let mut req = http_agent().post(url);
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    match req.send_bytes(body) {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.into_string().map_err(|e| e.to_string())?;
+            Ok((status, text))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let text = resp.into_string().unwrap_or_default();
+            Ok((code, text))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn is_write_url(url: &str) -> bool {
+    let trimmed = url.trim_end_matches('/');
+    WRITE_PATHS.iter().any(|p| trimmed.ends_with(p))
+}
+
+/// 加密并发送业务请求：自动加密 SM4 密钥/载荷，按状态码与写接口策略重试。
+/// 任何失败返回 None（与 Python 版 `creat_request_async` 语义一致）。
+pub fn creat_request(
+    url: &str,
+    data: &[u8],
+    uuid: &str,
+    device_name: &str,
+    token: &str,
+) -> Option<Value> {
+    let max_retries: usize = if is_write_url(url) { 0 } else { 3 };
+    let key_bytes = generate_sm4_key();
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(key_bytes);
+    let cipher_key = match encrypt_sm2(&key_b64) {
+        Ok(v) => v,
+        Err(e) => {
+            log_error!("[creat_request] SM2 加密失败 url={} err={}", url, e);
+            return None;
+        }
+    };
+    let content = encrypt_sm4(data, &key_bytes);
+    let body = serde_json::to_vec(&json!({
+        "cipherKey": cipher_key,
+        "content": content,
+    }))
+    .unwrap_or_default();
+    let headers = requests_headers(uuid, device_name, token);
+
+    let mut last_err = String::from("未知错误");
+    for attempt in 0..=max_retries {
+        match http_post(url, &body, &headers) {
+            Ok((status, text)) => {
+                if status >= 500 {
+                    last_err = format!("服务器错误 {status}");
+                } else if status >= 400 {
+                    log_warn!("[creat_request] {} 客户端错误 {}", url, status);
+                    return None;
+                } else {
+                    return Some(decrypt_sm4(&key_bytes, text.trim()));
+                }
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+        if attempt < max_retries {
+            let base = 1.0_f64 * 2_f64.powi(attempt as i32);
+            let wait = base + rand::thread_rng().gen_range(0.0..0.5);
+            log_warn!(
+                "[creat_request] 第{}次重试 url={} 等待{:.1}s 原因={}",
+                attempt + 1,
+                url,
+                wait,
+                last_err
+            );
+            std::thread::sleep(Duration::from_secs_f64(wait));
+        }
+    }
+    log_error!(
+        "[creat_request] 已达最大重试次数 url={} err={}",
+        url,
+        last_err
+    );
+    None
+}
+
+/// 单次只读请求（不重试、短超时），用于接管 token 的只读校验：
+/// 网络抖动不应把好 token 判死，也不能在断网时卡住等待队列几十秒。
+/// 返回 None 表示网络层失败/HTTP 错误（调用方应视为"无法判断"而非"已失效"）。
+pub fn creat_request_once(
+    url: &str,
+    data: &[u8],
+    uuid: &str,
+    device_name: &str,
+    token: &str,
+) -> Option<Value> {
+    let key_bytes = generate_sm4_key();
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(key_bytes);
+    let cipher_key = match encrypt_sm2(&key_b64) {
+        Ok(v) => v,
+        Err(e) => {
+            log_warn!("[creat_request_once] SM2 加密失败 url={} err={}", url, e);
+            return None;
+        }
+    };
+    let content = encrypt_sm4(data, &key_bytes);
+    let body = serde_json::to_vec(&json!({
+        "cipherKey": cipher_key,
+        "content": content,
+    }))
+    .unwrap_or_default();
+    let headers = requests_headers(uuid, device_name, token);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(6))
+        .timeout_read(Duration::from_secs(15))
+        .timeout_write(Duration::from_secs(15))
+        .build();
+    let mut req = agent.post(url);
+    for (k, v) in &headers {
+        req = req.set(k, v);
+    }
+    match req.send_bytes(&body) {
+        Ok(resp) => {
+            if resp.status() >= 400 {
+                log_warn!("[creat_request_once] {} HTTP {}", url, resp.status());
+                return None;
+            }
+            let text = resp.into_string().ok()?;
+            Some(decrypt_sm4(&key_bytes, text.trim()))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let _ = resp;
+            log_warn!("[creat_request_once] {} 客户端错误 {}", url, code);
+            None
+        }
+        Err(e) => {
+            log_warn!("[creat_request_once] 网络失败 url={} err={}", url, e);
+            None
+        }
+    }
+}
+
+// ── 基础工具 ────────────────────────────────────────────────────────
+
+pub fn endpoint(base: &str, path: &str) -> String {
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
+}
+
+fn val_str(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn val_i64(v: Option<&Value>) -> i64 {
+    match v {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0),
+        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or_else(|_| {
+            s.trim()
+                .parse::<f64>()
+                .map(|f| f as i64)
+                .unwrap_or(0)
+        }),
+        Some(Value::Bool(b)) => {
+            if *b {
+                1
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn round_to(v: f64, digits: i32) -> f64 {
+    let p = 10_f64.powi(digits);
+    (v * p).round() / p
+}
+
+// ── 学校列表 / 登录 ─────────────────────────────────────────────────
+
+pub fn list_schools(uuid: &str, device_name: &str) -> Vec<Value> {
+    let headers = requests_headers(uuid, device_name, "");
+    let result = match http_post(SCHOOL_LIST_URL, b"", &headers) {
+        Ok((status, text)) if (200..300).contains(&status) => {
+            serde_json::from_str::<Value>(&text).ok()
+        }
+        Ok((status, _)) => {
+            log_error!("[list_schools] 请求失败: HTTP {}", status);
+            None
+        }
+        Err(e) => {
+            log_error!("[list_schools] 请求失败: {}", e);
+            None
+        }
+    };
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    if result.get("code").and_then(|v| v.as_i64()) == Some(200) {
+        return result
+            .get("data")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+    }
+    Vec::new()
+}
+
+fn login_path_cache() -> &'static Mutex<HashMap<String, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn login_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn get_login_paths(school_code: &str, preferred_path: &str) -> Vec<String> {
+    let mut paths: Vec<String> = match school_code {
+        "100" => vec!["/login/appLoginHGD".into(), "/login/appLogin".into()],
+        "106" => vec!["/login/appLoginCHZU".into(), "/login/appLogin".into()],
+        _ => vec!["/login/appLogin".into()],
+    };
+    if !preferred_path.is_empty() {
+        if let Some(pos) = paths.iter().position(|p| p == preferred_path) {
+            paths.remove(pos);
+        }
+        paths.insert(0, preferred_path.to_string());
+    }
+    paths
+}
+
+/// 登录（密码或 token 均可走同一接口），返回 `{"token": ...}` 或 `{"msg": ...}`。
+#[allow(clippy::too_many_arguments)]
+pub fn login(
+    user: &str,
+    password: &str,
+    uuid: &str,
+    device_name: &str,
+    school_url: &str,
+    school_code: &str,
+    preferred_path: &str,
+    school_id: &str,
+) -> Value {
+    let upstream_id = if school_id.trim().is_empty() {
+        school_code.trim()
+    } else {
+        school_id.trim()
+    };
+    let body = serde_json::to_vec(&json!({
+        "password": password,
+        "schoolId": upstream_id,
+        "userName": user,
+        "type": "1",
+    }))
+    .unwrap_or_default();
+
+    // 登录本身不频繁；整段串行化避免同学校多路径缓存竞争，且只在后台线程调用。
+    let _guard = login_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let cached_path = login_path_cache()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(school_code).cloned())
+        .unwrap_or_default();
+    let preferred = if cached_path.is_empty() {
+        preferred_path
+    } else {
+        cached_path.as_str()
+    };
+    let paths = get_login_paths(school_code, preferred);
+    let mut last_message = "登录失败".to_string();
+    for path in paths {
+        let url = endpoint(school_url, &path);
+        let content = creat_request(&url, &body, uuid, device_name, "");
+        let token = content
+            .as_ref()
+            .and_then(|c| c.get("data"))
+            .and_then(|d| d.get("token"))
+            .and_then(|t| t.as_str())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.to_string());
+        if let Some(token) = token {
+            if let Ok(mut cache) = login_path_cache().lock() {
+                cache.insert(school_code.to_string(), path.clone());
+            }
+            log_info!("[login] 登录端点成功: {}", path);
+            return json!({"token": token});
+        }
+        if let Some(obj) = content.as_ref() {
+            if let Some(msg) = obj.get("msg").and_then(|v| v.as_str()) {
+                if !msg.is_empty() {
+                    last_message = msg.to_string();
+                }
+            } else if let Some(s) = obj.as_str() {
+                last_message = s.to_string();
+            }
+        }
+        log_warn!("[login] 登录端点失败，尝试下一个: {}", path);
+    }
+    json!({"msg": last_message})
+}
+
+pub fn get_student_info(school_url: &str, uuid: &str, device_name: &str, token: &str) -> Value {
+    let url = endpoint(school_url, "/login/getStudentInfo");
+    let content = match creat_request(&url, b"", uuid, device_name, token) {
+        Some(v) if v.get("code").and_then(|c| c.as_i64()) == Some(200) => v,
+        _ => return json!({}),
+    };
+    let Some(data) = content.get("data").and_then(|d| d.as_object()) else {
+        return json!({});
+    };
+    let field = |k: &str| -> String {
+        data.get(k)
+            .map(|v| match v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => String::new(),
+            })
+            .unwrap_or_default()
+    };
+    let sex = match data.get("sex") {
+        Some(Value::Number(n)) if n.as_i64() == Some(1) => "男",
+        Some(Value::Number(n)) if n.as_i64() == Some(2) => "女",
+        Some(Value::String(s)) if s == "1" => "男",
+        Some(Value::String(s)) if s == "2" => "女",
+        _ => "未知",
+    };
+    json!({
+        "nickName": field("nickName"),
+        "sex": sex,
+        "realName": field("realName"),
+        "studentId": field("userName"),
+        "school": field("schoolName"),
+        "campus": field("campusName"),
+        "faculty": field("facName"),
+        "major": field("pfsName"),
+        "className": field("className"),
+    })
+}
+
+pub fn get_home_run_info(
+    school_url: &str,
+    uuid: &str,
+    device_name: &str,
+    token: &str,
+) -> AppResult<Option<Vec<Value>>> {
+    let url = endpoint(school_url, "/run/getHomeRunInfo");
+    let Some(content) = creat_request(&url, b"", uuid, device_name, token) else {
+        return Ok(None);
+    };
+    if content.get("code").and_then(|c| c.as_i64()) == Some(401) {
+        return Err(AppError::new("登录态已失效，请重新登录"));
+    }
+    let Some(data) = content.get("data").and_then(|d| d.as_object()) else {
+        return Err(AppError::new("获取跑步活动信息失败：上游 data 格式异常"));
+    };
+    let cra_list = data
+        .get("cralist")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if cra_list.is_empty() {
+        return Err(AppError::new(format!(
+            "cralist 为空，无法获取跑步活动信息（code={} msg={}）",
+            val_str(content.get("code")),
+            content
+                .get("msg")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("无")
+        )));
+    }
+    Ok(Some(cra_list))
+}
+
+pub fn get_home_run_stat(school_url: &str, uuid: &str, device_name: &str, token: &str) -> Value {
+    let url = endpoint(school_url, "/run/getHomeRunInfo");
+    let Some(content) = creat_request(&url, b"", uuid, device_name, token) else {
+        return json!({});
+    };
+    if content.get("code").and_then(|c| c.as_i64()) == Some(401) {
+        return json!({});
+    }
+    content
+        .get("data")
+        .filter(|d| d.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+// ── 跑步接口 ────────────────────────────────────────────────────────
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_start(
+    school_url: &str,
+    uuid: &str,
+    token: &str,
+    ra_run_area: &str,
+    ra_type: &str,
+    run_area_id: &str,
+    device_name: &str,
+) -> Value {
+    let url = endpoint(school_url, "/run/start");
+    let parameter = serde_json::to_vec(&json!({
+        "raRunArea": ra_run_area,
+        "raType": ra_type,
+        "raId": run_area_id,
+    }))
+    .unwrap_or_default();
+    let content = creat_request(&url, &parameter, uuid, device_name, token);
+    let ok = content
+        .as_ref()
+        .map(|c| c.is_object() && c.get("code").and_then(|v| v.as_i64()) == Some(200))
+        .unwrap_or(false);
+    if !ok {
+        let server_msg = match &content {
+            None => "接口请求失败".to_string(),
+            Some(c) if c.is_object() => c
+                .get("msg")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("接口请求失败")
+                .to_string(),
+            Some(_) => "接口请求失败".to_string(),
+        };
+        log_warn!(
+            "[run/start] 失败 -> code={} msg={} data={}",
+            content
+                .as_ref()
+                .map(|c| val_str(c.get("code")))
+                .unwrap_or_default(),
+            server_msg,
+            content
+                .as_ref()
+                .map(|c| c.get("data").cloned().unwrap_or(Value::Null))
+                .unwrap_or(Value::Null)
+        );
+        return json!({
+            "id": Value::Null,
+            "recordStartTime": Value::Null,
+            "ip": Value::Null,
+            "warnContent": server_msg,
+            "raId": Value::Null,
+        });
+    }
+    let info = content
+        .as_ref()
+        .and_then(|c| c.get("data"))
+        .and_then(|d| d.as_object())
+        .cloned();
+    let Some(info) = info else {
+        return json!({
+            "id": Value::Null,
+            "recordStartTime": Value::Null,
+            "ip": Value::Null,
+            "warnContent": "上游 data 格式异常",
+            "raId": Value::Null,
+        });
+    };
+    let pick = |k: &str| info.get(k).cloned().unwrap_or(Value::Null);
+    json!({
+        "id": pick("id"),
+        "recordStartTime": pick("recordStartTime"),
+        "ip": pick("ip"),
+        "warnContent": pick("warnContent"),
+        "raId": pick("raId"),
+        "faceTime": pick("faceTime"),
+        "randomList": info.get("randomList").cloned().unwrap_or_else(|| json!([])),
+    })
+}
+
+pub fn split_point_cheating(
+    school_url: &str,
+    token: &str,
+    y_point: &Value,
+    uuid: &str,
+    device_name: &str,
+) {
+    let url = endpoint(school_url, "/run/splitPointCheating");
+    let plain = serde_json::to_vec(y_point).unwrap_or_default();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    let data = match encoder.write_all(&plain).and_then(|_| encoder.finish()) {
+        Ok(v) => v,
+        Err(_) => plain,
+    };
+    let _ = creat_request(&url, &data, uuid, device_name, token);
+}
+
+pub fn is_standard(
+    school_url: &str,
+    uuid: &str,
+    token: &str,
+    device_name: &str,
+    generate_data: &str,
+) {
+    let url = endpoint(school_url, "/run/isStandard");
+    let _ = creat_request(&url, generate_data.as_bytes(), uuid, device_name, token);
+}
+
+pub fn finish(
+    school_url: &str,
+    token: &str,
+    generate_data: &str,
+    uuid: &str,
+    device_name: &str,
+) -> String {
+    let url = endpoint(school_url, "/run/finish");
+    let content = creat_request(&url, generate_data.as_bytes(), uuid, device_name, token);
+    match content {
+        None => "finish 请求失败".to_string(),
+        Some(Value::Object(obj)) => obj
+            .get("msg")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知结果")
+            .to_string(),
+        Some(_) => "上游返回格式异常".to_string(),
+    }
+}
+
+pub fn file_to_base64(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("读取人脸照片失败（{path}）：{e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+pub fn start_face_run(
+    school_url: &str,
+    uuid: &str,
+    token: &str,
+    ra_run_area: &str,
+    device_name: &str,
+) -> Option<String> {
+    let url = endpoint(school_url, "/run/getRlStatus");
+    let parameter = serde_json::to_vec(&json!({"raRunArea": ra_run_area})).ok()?;
+    let content = creat_request(&url, &parameter, uuid, device_name, token)?;
+    if content.get("code").and_then(|c| c.as_i64()) != Some(200) {
+        return None;
+    }
+    content
+        .get("data")
+        .and_then(|d| d.get("runFaceStudentStatus"))
+        .and_then(|s| s.as_str())
+        .map(|s| s.to_string())
+}
+
+pub fn face_run_add_face(
+    school_url: &str,
+    uuid: &str,
+    token: &str,
+    face_base_data: &str,
+    device_name: &str,
+) -> Value {
+    let url = endpoint(school_url, "/run/appFace/runFaceInfo");
+    let parameter = serde_json::to_vec(&json!({"faceBaseData": face_base_data})).unwrap_or_default();
+    creat_request(&url, &parameter, uuid, device_name, token).unwrap_or(Value::Null)
+}
+
+pub fn face_run_compare_face(
+    school_url: &str,
+    uuid: &str,
+    token: &str,
+    face_base_data: &str,
+    record_id: &str,
+    device_name: &str,
+) -> Value {
+    let url = endpoint(school_url, "/run/appFace/runFaceInfoComparison");
+    let parameter = serde_json::to_vec(&json!({
+        "faceBaseData": face_base_data,
+        "recordId": record_id,
+    }))
+    .unwrap_or_default();
+    creat_request(&url, &parameter, uuid, device_name, token).unwrap_or(Value::Null)
+}
+
+pub fn list_xn_year_xq_by_student_id(
+    school_url: &str,
+    token: &str,
+    uuid: &str,
+    device_name: &str,
+) -> Vec<Value> {
+    let url = endpoint(school_url, "/run/listXnYearXqByStudentId");
+    let content = creat_request(&url, b"", uuid, device_name, token);
+    content
+        .and_then(|c| c.get("data").cloned())
+        .and_then(|d| d.as_array().cloned())
+        .unwrap_or_default()
+}
+
+pub fn crs_reocord_info_list(
+    school_url: &str,
+    token: &str,
+    uuid: &str,
+    device_name: &str,
+    table_name: &str,
+) -> Value {
+    let url = endpoint(school_url, "/run/crsReocordInfoList");
+    let data = serde_json::to_vec(&json!({"tableName": table_name})).unwrap_or_default();
+    creat_request(&url, &data, uuid, device_name, token).unwrap_or(Value::Null)
+}
+
+pub fn have_yd_info(school_url: &str, token: &str, uuid: &str, device_name: &str) -> Value {
+    let xn_list = list_xn_year_xq_by_student_id(school_url, token, uuid, device_name);
+    let Some(first) = xn_list.first() else {
+        return json!({});
+    };
+    let table_name = val_str(first.get("value"));
+    crs_reocord_info_list(school_url, token, uuid, device_name, &table_name)
+}
+
+pub fn get_sport_detail(school_url: &str, token: &str, uuid: &str, device_name: &str) -> Value {
+    let stat = get_home_run_stat(school_url, uuid, device_name, token);
+    let mut term = String::new();
+    let mut records = json!({});
+    let xn_list = list_xn_year_xq_by_student_id(school_url, token, uuid, device_name);
+    if let Some(first) = xn_list.first() {
+        term = val_str(first.get("value"));
+        let raw = crs_reocord_info_list(school_url, token, uuid, device_name, &term);
+        if !raw.is_null() {
+            records = raw;
+        } else {
+            records = have_yd_info(school_url, token, uuid, device_name);
+        }
+    } else {
+        records = have_yd_info(school_url, token, uuid, device_name);
+    }
+    json!({"stat": stat, "records": records, "term": term})
+}
+
+// ── 上报包构造 ──────────────────────────────────────────────────────
+
+fn num_of(v: Option<&Value>, default: f64) -> f64 {
+    match v {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(default),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(default),
+        _ => default,
+    }
+}
+
+fn int_of(v: Option<&Value>, default: i64) -> i64 {
+    match v {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(default),
+        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(default),
+        _ => default,
+    }
+}
+
+fn compute_pace(distance_m: f64, duration_s: f64) -> f64 {
+    if distance_m <= 0.0 || duration_s <= 0.0 {
+        0.0
+    } else {
+        (duration_s / 60.0) / (distance_m / 1000.0)
+    }
+}
+
+/// 从已建好的批里切出一段，重算包级增量字段（对应 Python `build_payload_from_card_points`）。
+pub fn build_payload_from_card_points(
+    batch: &Value,
+    points: &[Value],
+    previous_last_point: Option<&Value>,
+) -> Option<Value> {
+    if points.is_empty() {
+        return None;
+    }
+    let prev_step = int_of(previous_last_point.and_then(|p| p.get("runStep")), 0);
+    let prev_time = int_of(previous_last_point.and_then(|p| p.get("runTime")), 0);
+    let prev_mileage = num_of(previous_last_point.and_then(|p| p.get("runMileage")), 0.0);
+    let last = points.last()?;
+    let step_number = int_of(last.get("runStep"), 0) - prev_step;
+    let times = int_of(last.get("runTime"), 0) - prev_time;
+    let mileage = num_of(last.get("runMileage"), 0.0) - prev_mileage;
+    if step_number < 0 || times <= 0 || mileage <= 0.0 {
+        return None;
+    }
+    let mut obj: Map<String, Value> = batch.as_object()?.clone();
+    obj.insert("StepNumber".into(), json!(step_number));
+    obj.insert("cardPointList".into(), Value::Array(points.to_vec()));
+    obj.insert("mileage".into(), json!(mileage));
+    obj.insert(
+        "speeds".into(),
+        json!(compute_pace(mileage, times as f64)),
+    );
+    obj.insert(
+        "strides".into(),
+        json!(if step_number > 0 {
+            mileage / step_number as f64
+        } else {
+            0.0
+        }),
+    );
+    obj.insert(
+        "runSteps".into(),
+        json!(step_number as f64 / (times as f64 / 60.0)),
+    );
+    obj.insert("times".into(), json!(times));
+    Some(Value::Object(obj))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_finish_from_batches(
+    batches: &[Value],
+    device_name: &str,
+    ra_run_area: &str,
+    ra_type: &str,
+    record_id: &str,
+    record_start_time: &str,
+    ra_id: &str,
+    card_points: &[String],
+    ra_dislikes: i64,
+    app_no_qualified_reason: Option<&str>,
+) -> Value {
+    let all_card_points: Vec<Value> = batches
+        .iter()
+        .flat_map(|b| {
+            b.get("cardPointList")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    let last = all_card_points.last().cloned().unwrap_or_else(|| json!({}));
+    let total_mileage_m = num_of(last.get("runMileage"), 0.0);
+    let total_time_s = int_of(last.get("runTime"), 0);
+    let total_steps = int_of(last.get("runStep"), 0);
+    let total_km = total_mileage_m / 1000.0;
+    let pace = if total_km > 0.0 {
+        (total_time_s as f64 / 60.0) / total_km
+    } else {
+        0.0
+    };
+    let cadence = if total_time_s > 0 {
+        total_steps as f64 / (total_time_s as f64 / 60.0)
+    } else {
+        0.0
+    };
+
+    let manage_list: Vec<Value> = if !card_points.is_empty() {
+        let chosen: Vec<String> = if ra_dislikes > 0 && (ra_dislikes as usize) < card_points.len() {
+            let mut pool = card_points.to_vec();
+            pool.shuffle(&mut rand::thread_rng());
+            pool.truncate(ra_dislikes as usize);
+            pool
+        } else {
+            card_points.to_vec()
+        };
+        chosen
+            .into_iter()
+            .enumerate()
+            .map(|(i, pt)| json!({"point": pt, "marked": "Y", "index": i.to_string()}))
+            .collect()
+    } else {
+        let all_points: Vec<String> = all_card_points
+            .iter()
+            .map(|p| val_str(p.get("point")))
+            .collect();
+        let take_n = all_points.len().min(5);
+        let selected: Vec<String> = if take_n > 1 {
+            (0..take_n)
+                .map(|i| {
+                    let idx = ((i as f64 * (all_points.len() - 1) as f64)
+                        / (take_n - 1) as f64)
+                        .round() as usize;
+                    all_points[idx.min(all_points.len() - 1)].clone()
+                })
+                .collect()
+        } else {
+            all_points.iter().take(1).cloned().collect()
+        };
+        selected
+            .into_iter()
+            .enumerate()
+            .map(|(i, pt)| json!({"point": pt, "marked": "Y", "index": i.to_string()}))
+            .collect()
+    };
+
+    // 与 Python 版保持完全一致的字段顺序（真机报文里就是 shkScore 在前的紧凑 JSON）
+    let extra_text = r#"{"shkScore":"0","shkName":"{}","devEnable":"0","rootEnable":"0","emulatorName":""}"#;
+    let mut payload = json!({
+        "manageList": manage_list,
+        "recordMileage": format!("{:.2}", total_km),
+        "recodeCadence": format!("{}", cadence as i64),
+        "recodePace": format!("{:.2}", pace),
+        "deviceName": device_name,
+        "sysEdition": "Android_15",
+        "appEdition": version(),
+        "raIsStartPoint": "Y",
+        "raIsEndPoint": "Y",
+        "raRunArea": ra_run_area,
+        "recodeDislikes": format!("{}", manage_list.len()),
+        "raId": ra_id,
+        "raType": ra_type,
+        "id": record_id,
+        "duration": total_time_s.to_string(),
+        "recordStartTime": record_start_time,
+        "remake": "0|{}",
+        "extra": extra_text,
+    });
+    if let Some(reason) = app_no_qualified_reason {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("appNoQualifiedReason".into(), json!(reason));
+        }
+    }
+    payload
+}
+
+/// 抽查点刷脸停留秒数：识别窗口内取一小段随机停留。
+pub fn face_capture_seconds(face_time: &Value) -> f64 {
+    let window = match face_time {
+        Value::Number(n) => n.as_f64().unwrap_or(0.0),
+        Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+        _ => 0.0,
+    };
+    if window <= 0.0 {
+        return 0.0;
+    }
+    let lo = (3.0_f64).min(window * 0.5);
+    let hi = lo.max((8.0_f64).min(window * 0.2));
+    let v = rand::thread_rng().gen_range(lo..=hi);
+    round_to(v, 1)
+}
+
+// ── 一次完整跑步 ────────────────────────────────────────────────────
+
+pub struct YunRunParams {
+    pub school_url: String,
+    pub school_code: String,
+    pub school_id: String,
+    pub uuid: String,
+    pub device_name: String,
+    pub token: String,
+    pub target_distance: i64,
+    pub user: String,
+    pub pace_range_min_per_km: (f64, f64),
+    pub cadence_range_spm: (f64, f64),
+    pub stride_range: (f64, f64),
+    pub style: Option<Value>,
+    pub fast: bool,
+    pub preferred_ra_name: Option<String>,
+    pub face_image_paths: Vec<String>,
+    pub track_files: Vec<String>,
+    pub lane_m: f64,
+    pub replay_points: Option<Vec<Value>>,
+    /// 取消标志：由后台任务线程设置，逐批检查后尽快中止（避免退出登录后旧任务继续发包）。
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+fn ra_id_string(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn sleep_s(seconds: f64) {
+    if seconds > 0.0 {
+        std::thread::sleep(Duration::from_secs_f64(seconds));
+    }
+}
+
+fn parse_plan_start(record_start_time: &str) -> i64 {
+    use chrono::NaiveDateTime;
+    match NaiveDateTime::parse_from_str(record_start_time, "%Y-%m-%d %H:%M:%S") {
+        Ok(ndt) => ndt.and_utc().timestamp() - 8 * 3600 + 6,
+        Err(_) => chrono::Utc::now().timestamp(),
+    }
+}
+
+#[allow(dead_code)]
+struct RunCtx<'a> {
+    params: &'a YunRunParams,
+    record_id: String,
+    record_start_time: String,
+    ra_id: String,
+    ra_run_area: String,
+    ra_type: String,
+    ra_name: String,
+    card_points: Vec<String>,
+    ra_dislikes: i64,
+    total: usize,
+    t0: Instant,
+    checks_done: usize,
+}
+
+fn progress_emit(
+    cb: &mut dyn FnMut(Value),
+    t0: Instant,
+    target_m: f64,
+    plan_s: i64,
+    phase: &str,
+    mileage_m: f64,
+    extra: Value,
+) {
+    let mut obj = Map::new();
+    obj.insert("phase".into(), json!(phase));
+    obj.insert("mileage_m".into(), json!(round_to(mileage_m, 1)));
+    obj.insert("target_m".into(), json!(target_m));
+    obj.insert("plan_s".into(), json!(plan_s));
+    obj.insert("elapsed_s".into(), json!(round_to(t0.elapsed().as_secs_f64(), 1)));
+    if let Some(extra_obj) = extra.as_object() {
+        for (k, v) in extra_obj {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(Value::Object(obj))));
+}
+
+fn finalize_run(
+    ctx: &RunCtx<'_>,
+    batches: &[Value],
+    reason: Option<&str>,
+    notify: &mut dyn FnMut(&str, f64, Value),
+) -> AppResult<Value> {
+    let p = ctx.params;
+    let payload = build_finish_from_batches(
+        batches,
+        &p.device_name,
+        &ctx.ra_run_area,
+        &ctx.ra_type,
+        &ctx.record_id,
+        &ctx.record_start_time,
+        &ctx.ra_id,
+        &ctx.card_points,
+        ctx.ra_dislikes,
+        reason,
+    );
+    log_info!(
+        "[yun_run] [提交] 上报包数={}(轨迹共{}批) 里程={}km 时长={}s 步频={} 配速={} 打卡点={} 不合格原因={}",
+        batches.len(),
+        ctx.total,
+        val_str(payload.get("recordMileage")),
+        val_str(payload.get("duration")),
+        val_str(payload.get("recodeCadence")),
+        val_str(payload.get("recodePace")),
+        val_str(payload.get("recodeDislikes")),
+        reason.unwrap_or("无")
+    );
+    let manage_point = serde_json::to_string(&payload).unwrap_or_default();
+    is_standard(
+        &p.school_url,
+        &p.uuid,
+        &p.token,
+        &p.device_name,
+        &manage_point,
+    );
+    let msg = finish(
+        &p.school_url,
+        &p.token,
+        &manage_point,
+        &p.uuid,
+        &p.device_name,
+    );
+    log_info!(
+        "[yun_run] [提交] isStandard+finish 已发送 -> {} 全程墙钟={:.1}s 人脸比对={}次",
+        msg,
+        ctx.t0.elapsed().as_secs_f64(),
+        ctx.checks_done
+    );
+    let verdict = msg.as_str();
+    let (qualified, final_reason): (bool, Option<String>) = if let Some(r) = reason {
+        (false, Some(r.to_string()))
+    } else if verdict.contains("不合格") {
+        (false, Some(format!("服务端判定不合格：{verdict}")))
+    } else if verdict.contains("合格") {
+        (true, None)
+    } else {
+        (
+            false,
+            Some(format!("服务端返回无法识别，按未通过处理：{verdict}")),
+        )
+    };
+    let mileage_m = num_of(payload.get("recordMileage"), 0.0) * 1000.0;
+    notify(
+        "finish",
+        mileage_m,
+        json!({"batch": ctx.total, "total": ctx.total}),
+    );
+    Ok(json!({
+        "msg": msg,
+        "start_time": ctx.record_start_time,
+        "qualified": qualified,
+        "reason": final_reason,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn report_through(
+    p: &YunRunParams,
+    y_point: &Value,
+    end_idx: usize,
+    sent_upto: &mut usize,
+    last_reported_pt: &mut Option<Value>,
+    reported: &mut Vec<Value>,
+) {
+    let points = y_point
+        .get("cardPointList")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if end_idx >= points.len() {
+        return;
+    }
+    let sub = if *sent_upto == 0 && end_idx == points.len() - 1 {
+        Some(y_point.clone())
+    } else {
+        build_payload_from_card_points(
+            y_point,
+            &points[*sent_upto..=end_idx],
+            last_reported_pt.as_ref(),
+        )
+    };
+    let Some(sub) = sub else {
+        return;
+    };
+    split_point_cheating(&p.school_url, &p.token, &sub, &p.uuid, &p.device_name);
+    reported.push(sub);
+    *sent_upto = end_idx + 1;
+    *last_reported_pt = Some(points[end_idx].clone());
+}
+
+/// 执行一次完整跑步（同步阻塞，快速模式 0.05s/批，慢速按真实秒数等待）。
+pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> AppResult<Value> {
+    let t0 = Instant::now();
+    log_info!(
+        "[yun_run] ===== {}模式 target={}m user={} school={} =====",
+        if params.fast { "快速" } else { "慢速" },
+        params.target_distance,
+        params.user,
+        params.school_code
+    );
+    let run_info = match get_home_run_info(
+        &params.school_url,
+        &params.uuid,
+        &params.device_name,
+        &params.token,
+    )? {
+        Some(v) if !v.is_empty() => v,
+        _ => return Err(AppError::new("获取跑步信息失败，token 可能已失效")),
+    };
+
+    let item = if let Some(pref) = params.preferred_ra_name.as_deref() {
+        if !pref.is_empty() {
+            run_info
+                .iter()
+                .find(|i| i.get("raName").and_then(|v| v.as_str()) == Some(pref))
+                .cloned()
+                .unwrap_or_else(|| run_info[0].clone())
+        } else if run_info.len() >= 2 {
+            run_info
+                .iter()
+                .find(|i| {
+                    i.get("raName")
+                        .and_then(|v| v.as_str())
+                        .map(|n| n.contains("蔚然运动场"))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .unwrap_or_else(|| run_info[0].clone())
+        } else {
+            run_info[0].clone()
+        }
+    } else if run_info.len() >= 2 {
+        run_info
+            .iter()
+            .find(|i| {
+                i.get("raName")
+                    .and_then(|v| v.as_str())
+                    .map(|n| n.contains("蔚然运动场"))
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .unwrap_or_else(|| run_info[0].clone())
+    } else {
+        run_info[0].clone()
+    };
+
+    let run_area_id = ra_id_string(item.get("id"));
+    let ra_run_area = val_str(item.get("raRunArea"));
+    let ra_type = val_str(item.get("raType"));
+    let ra_name = val_str(item.get("raName"));
+    let points_str = val_str(item.get("points"));
+    let card_points: Vec<String> = points_str
+        .split('|')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let ra_dislikes = val_i64(item.get("raDislikes")).max(0);
+
+    // 刷脸：需要时轮换取片、校验状态并上传/录入
+    let mut face_data: Option<String> = None;
+    let run_face_status = val_str(item.get("runFaceStatus"));
+    log_info!(
+        "[yun_run] 跑区={}(id={}) raType={} runFaceStatus={} 服务端打卡点={} raDislikes={}",
+        ra_name,
+        run_area_id,
+        ra_type,
+        if run_face_status.is_empty() {
+            "-".to_string()
+        } else {
+            run_face_status.clone()
+        },
+        card_points.len(),
+        ra_dislikes
+    );
+    if run_face_status == "Y" {
+        let raw: Vec<String> = params
+            .face_image_paths
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .cloned()
+            .collect();
+        let paths: Vec<String> = raw
+            .iter()
+            .filter(|p| std::path::Path::new(p).is_file())
+            .cloned()
+            .collect();
+        if paths.is_empty() {
+            if !raw.is_empty() {
+                return Err(AppError::new(format!(
+                    "该任务需要刷脸(runFaceStatus=Y)，但 {} 张人脸照片文件都不存在",
+                    raw.len()
+                )));
+            }
+            return Err(AppError::new(
+                "该任务需要刷脸(runFaceStatus=Y),必须提供 face_base64(人脸照片Base64)",
+            ));
+        }
+        let pick_face = |paths: &[String]| -> AppResult<(String, String)> {
+            let account_key = format!("{}:{}", params.school_code, params.user);
+            let (chosen, used, total) =
+                crate::faces::pick_face(paths, &account_key).map_err(AppError::new)?;
+            log_info!(
+                "[yun_run] [人脸] 本次取 {}（本机共 {} 张，本轮已用 {} 张）",
+                std::path::Path::new(&chosen)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&chosen),
+                total,
+                used
+            );
+            let b64 = file_to_base64(&chosen)?;
+            Ok((b64, chosen))
+        };
+        let (b64, _) = pick_face(&paths)?;
+        let fp = md5_hex(&b64);
+        log_info!(
+            "[yun_run] [人脸] 照片base64={}字符 指纹={}",
+            b64.len(),
+            &fp[..fp.len().min(8)]
+        );
+        let status = start_face_run(
+            &params.school_url,
+            &params.uuid,
+            &params.token,
+            &ra_run_area,
+            &params.device_name,
+        );
+        log_info!(
+            "[yun_run] [人脸] getRlStatus({}) -> {}",
+            ra_run_area,
+            status.as_deref().unwrap_or("None")
+        );
+        match status.as_deref() {
+            Some("N") | Some("N0") => {
+                let add_res = face_run_add_face(
+                    &params.school_url,
+                    &params.uuid,
+                    &params.token,
+                    &b64,
+                    &params.device_name,
+                );
+                log_info!(
+                    "[yun_run] [人脸] 录入照片 -> code={} msg={}",
+                    val_str(add_res.get("code")),
+                    val_str(add_res.get("msg"))
+                );
+            }
+            Some("N1") => {
+                return Err(AppError::new("身份认证审核中,无法进行跑步"));
+            }
+            _ => {}
+        }
+        face_data = Some(b64);
+    } else if !params.face_image_paths.is_empty() {
+        log_info!("[yun_run] [人脸] 该跑区 runFaceStatus!=Y，本次携带的照片不会被使用");
+    }
+
+    let start_info = run_start(
+        &params.school_url,
+        &params.uuid,
+        &params.token,
+        &ra_run_area,
+        &ra_type,
+        &run_area_id,
+        &params.device_name,
+    );
+    log_info!(
+        "[yun_run] run/start 返回 {}",
+        serde_json::to_string(&start_info).unwrap_or_default()
+    );
+    let record_id = val_str(start_info.get("id"));
+    let record_start_time = val_str(start_info.get("recordStartTime"));
+    let ra_id = val_str(start_info.get("raId"));
+    if record_id.is_empty() || record_start_time.is_empty() {
+        let warn = val_str(start_info.get("warnContent"));
+        return Err(AppError::new(format!(
+            "run/start 未返回 recordId/开始时间，无法开始跑步（{}）",
+            if warn.is_empty() {
+                "服务端 data 缺字段"
+            } else {
+                warn.as_str()
+            }
+        )));
+    }
+    let start_epoch = parse_plan_start(&record_start_time);
+    let face_time = start_info.get("faceTime").cloned().unwrap_or(json!(0));
+    let random_list: Vec<f64> = start_info
+        .get("randomList")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|x| match x {
+                    Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                    Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+                    _ => 0.0,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut pending_checks = random_list;
+    pending_checks.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+
+    let gen_params = track::GenerateParams {
+        target_distance: params.target_distance as f64,
+        record_id: record_id.clone(),
+        user: params.user.clone(),
+        ra_name: ra_name.clone(),
+        school_id: if params.school_id.trim().is_empty() {
+            params.school_code.clone()
+        } else {
+            params.school_id.clone()
+        },
+        cadence_range_spm: params.cadence_range_spm,
+        pace_range_min_per_km: params.pace_range_min_per_km,
+        stride_range: params.stride_range,
+        json_dir: None,
+        random_seed: None,
+        start_epoch_s: Some(start_epoch),
+        route_mode: "auto".to_string(),
+        style: params.style.clone(),
+        fence: json!(ra_run_area.clone()),
+        variant_key: format!("{}:{}", params.school_code, params.user),
+        track_files: if params.track_files.is_empty() {
+            None
+        } else {
+            Some(params.track_files.clone())
+        },
+        lane_m: params.lane_m,
+        replay_points: params.replay_points.clone(),
+        restricted: !crate::license::is_activated(),
+    };
+    log_info!(
+        "[yun_run] [轨迹] 跑区={} 勾选={}",
+        ra_name,
+        if params.track_files.is_empty() {
+            "未勾选".to_string()
+        } else {
+            params.track_files.join("、")
+        }
+    );
+    let generate_run_data_list = track::generate_run_data(&gen_params).map_err(AppError::new)?;
+    log_info!(
+        "[yun_run] 拟真参数 配速={:?} 步频={:?} 步幅={:?} 风格={}",
+        params.pace_range_min_per_km,
+        params.cadence_range_spm,
+        params.stride_range,
+        params
+            .style
+            .as_ref()
+            .map(|s| serde_json::to_string(s).unwrap_or_default())
+            .unwrap_or_else(|| "默认".to_string())
+    );
+
+    let total = generate_run_data_list.len();
+    let plan_seconds: i64 = generate_run_data_list
+        .iter()
+        .map(|p| int_of(p.get("times"), 0))
+        .sum();
+    let target_m = params.target_distance as f64;
+    log_info!(
+        "[yun_run] 轨迹已生成 {}批 覆盖{}m 真实总时长={}s({:.1}min) 抽查点={} 每批等待={}",
+        total,
+        params.target_distance,
+        plan_seconds,
+        plan_seconds as f64 / 60.0,
+        if pending_checks.is_empty() {
+            "无".to_string()
+        } else {
+            pending_checks
+                .iter()
+                .map(|c| format!("{}km", c))
+                .collect::<Vec<_>>()
+                .join("、")
+        },
+        if params.fast {
+            "固定0.05s+抽查停留(快速)"
+        } else {
+            "该批真实秒数(慢速)"
+        }
+    );
+
+    let mut notify_closure = |phase: &str, mileage: f64, extra: Value| {
+        progress_emit(
+            on_progress,
+            t0,
+            target_m,
+            plan_seconds,
+            phase,
+            mileage,
+            extra,
+        );
+    };
+    notify_closure("ready", 0.0, json!({"batch": 0, "total": total}));
+
+    let mut ctx = RunCtx {
+        params,
+        record_id,
+        record_start_time,
+        ra_id,
+        ra_run_area,
+        ra_type,
+        ra_name,
+        card_points,
+        ra_dislikes,
+        total,
+        t0,
+        checks_done: 0,
+    };
+
+    let mut check_idx = 0usize;
+    let mut last_reported_pt: Option<Value> = None;
+    let mut sent_upto: usize;
+    let mut reported: Vec<Value> = Vec::new();
+    let mut checks_done = 0usize;
+    let mut last_check_ts: Option<Instant> = None;
+
+    for (i0, y_point) in generate_run_data_list.iter().enumerate() {
+        if params
+            .cancel
+            .as_ref()
+            .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(false)
+        {
+            return Err(AppError::new("任务被取消"));
+        }
+        let i = i0 + 1;
+        let batch_seconds = int_of(y_point.get("times"), 0);
+        let points: Vec<Value> = y_point
+            .get("cardPointList")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if points.is_empty() {
+            continue;
+        }
+        let last_pt = points.last().unwrap().clone();
+        let cum_mileage_m = num_of(last_pt.get("runMileage"), 0.0);
+        sent_upto = 0;
+
+        let mut due_checks: Vec<(f64, i64, usize)> = Vec::new();
+        if face_data.is_some() {
+            let base_t = last_reported_pt
+                .as_ref()
+                .map(|p| int_of(p.get("runTime"), 0))
+                .unwrap_or(0);
+            while check_idx < pending_checks.len() {
+                let target_km = pending_checks[check_idx];
+                let hit = points.iter().position(|p| {
+                    num_of(p.get("runMileage"), 0.0) >= target_km * 1000.0
+                });
+                let Some(hit_idx) = hit else {
+                    break;
+                };
+                let hit_time = int_of(points[hit_idx].get("runTime"), 0);
+                due_checks.push((target_km, (hit_time - base_t).max(0), hit_idx));
+                check_idx += 1;
+            }
+        }
+
+        log_info!(
+            "[yun_run] 批{}/{} 真实{}s 批末累计{:.1}m/{}s/{}步 本批抽查点={} 墙钟{:.1}s",
+            i,
+            total,
+            batch_seconds,
+            cum_mileage_m,
+            int_of(last_pt.get("runTime"), 0),
+            int_of(last_pt.get("runStep"), 0),
+            if due_checks.is_empty() {
+                "无".to_string()
+            } else {
+                due_checks
+                    .iter()
+                    .map(|(km, off, _)| format!("{}km@{}s", km, off))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            },
+            t0.elapsed().as_secs_f64()
+        );
+
+        let mut waited_s = 0.0_f64;
+        for (target_km, offset_s, hit_idx) in due_checks {
+            let gap_s = (offset_s as f64 - waited_s).max(0.0);
+            if !params.fast {
+                sleep_s(gap_s);
+            }
+            report_through(
+                params,
+                y_point,
+                hit_idx,
+                &mut sent_upto,
+                &mut last_reported_pt,
+                &mut reported,
+            );
+            let due_ts = Instant::now();
+            let capture_s = face_capture_seconds(&face_time);
+            sleep_s(capture_s);
+            if !params.fast {
+                waited_s += gap_s + capture_s;
+            }
+            let face_b64 = {
+                let raw: Vec<String> = params
+                    .face_image_paths
+                    .iter()
+                    .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_file())
+                    .cloned()
+                    .collect();
+                let account_key = format!("{}:{}", params.school_code, params.user);
+                let (chosen, used, total_n) =
+                    crate::faces::pick_face(&raw, &account_key).map_err(AppError::new)?;
+                log_info!(
+                    "[yun_run] [人脸] 本次取 {}（本机共 {} 张，本轮已用 {} 张）",
+                    std::path::Path::new(&chosen)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&chosen),
+                    total_n,
+                    used
+                );
+                file_to_base64(&chosen)?
+            };
+            let face_fp = md5_hex(&face_b64);
+            let now_ts = Instant::now();
+            let since_last = last_check_ts
+                .map(|t| now_ts.duration_since(t).as_secs_f64())
+                .unwrap_or(0.0);
+            log_info!(
+                "[yun_run] [人脸] 越过抽查点{:.2}km(批{}第{}s处 已补报至批内第{}点{:.1}m 窗口{}s 停留{:.1}s) -> 第{}次比对(指纹={} 距上次{:.1}s)",
+                target_km,
+                i,
+                offset_s,
+                hit_idx + 1,
+                num_of(points[hit_idx].get("runMileage"), 0.0),
+                face_time,
+                capture_s,
+                checks_done + 1,
+                &face_fp[..face_fp.len().min(8)],
+                since_last
+            );
+            last_check_ts = Some(now_ts);
+            let mut failed_check: Option<String> = None;
+            for attempt in 1..=FACE_REQUEST_MAX {
+                let res = face_run_compare_face(
+                    &params.school_url,
+                    &params.uuid,
+                    &params.token,
+                    &face_b64,
+                    &ctx.record_id,
+                    &params.device_name,
+                );
+                let code = res.get("code").and_then(|v| v.as_i64());
+                let data_out = res.get("data");
+                let status = data_out
+                    .filter(|d| d.is_object())
+                    .and_then(|d| d.get("status"))
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string());
+                log_info!(
+                    "[yun_run] [人脸] 第{}次比对(第{}/{}发)返回 -> status={} code={} msg={} 本次请求{:.1}s",
+                    checks_done + 1,
+                    attempt,
+                    FACE_REQUEST_MAX,
+                    status.as_deref().unwrap_or("None"),
+                    code.map(|c| c.to_string()).unwrap_or_else(|| "None".into()),
+                    res.get("msg").and_then(|v| v.as_str()).unwrap_or(""),
+                    now_ts.elapsed().as_secs_f64()
+                );
+                if status.as_deref() == Some("Y") || code == Some(200) || attempt == FACE_REQUEST_MAX {
+                    if code != Some(200) {
+                        let raw_txt = serde_json::to_string(&res).unwrap_or_default();
+                        log_warn!(
+                            "[yun_run] [人脸] 第{}次比对接口异常(抽查点{:.2}km 共{}发)，继续跑完 完整响应={}",
+                            checks_done + 1,
+                            target_km,
+                            attempt,
+                            raw_txt.chars().take(800).collect::<String>()
+                        );
+                    } else if status.as_deref() != Some("Y") {
+                        failed_check = Some(format!(
+                            "人脸识别对比失败(抽查点 {}km)",
+                            target_km
+                        ));
+                    }
+                    break;
+                }
+                let window = match &face_time {
+                    Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                    Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                if window > 0.0
+                    && due_ts.elapsed().as_secs_f64() + FACE_RETRY_WAIT_S >= window
+                {
+                    log_warn!(
+                        "[yun_run] [人脸] 比对连续异常且识别窗口 {}s 将用尽，停止补发",
+                        window
+                    );
+                    break;
+                }
+                sleep_s(FACE_RETRY_WAIT_S);
+            }
+            if let Some(reason) = failed_check {
+                log_warn!(
+                    "[yun_run] {} 完整响应={}",
+                    reason,
+                    serde_json::to_string(&reason).unwrap_or_default()
+                );
+                if reported.is_empty() {
+                    return Err(AppError::new(format!(
+                        "{}，且服务端还没有任何已上报里程",
+                        reason
+                    )));
+                }
+                ctx.checks_done = checks_done;
+                return finalize_run(&ctx, &reported, Some(&reason), &mut notify_closure);
+            }
+            checks_done += 1;
+        }
+
+        let tail_s = (batch_seconds as f64 - waited_s).max(0.0);
+        sleep_s(if params.fast { 0.05 } else { tail_s });
+
+        report_through(
+            params,
+            y_point,
+            points.len() - 1,
+            &mut sent_upto,
+            &mut last_reported_pt,
+            &mut reported,
+        );
+        notify_closure(
+            "batch",
+            cum_mileage_m,
+            json!({"batch": i, "total": total}),
+        );
+
+        if i == total {
+            ctx.checks_done = checks_done;
+            return finalize_run(&ctx, &reported, None, &mut notify_closure);
+        }
+    }
+    Ok(Value::Null)
+}
+
+/// 供调试/日志：打印一次载荷摘要。
+pub fn summarize_payload(payload: &Value) -> String {
+    format!(
+        "payload: points={} mileage={}",
+        payload
+            .get("cardPointList")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0),
+        val_str(payload.get("mileage"))
+    )
+}
