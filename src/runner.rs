@@ -308,19 +308,9 @@ pub fn prune_tasks(keep_minutes: i64) {
     prune_tasks_locked(&mut st, keep_minutes);
 }
 
-fn add_running_user(run_key: &str) {
-    let mut st = task_state().lock().unwrap_or_else(|e| e.into_inner());
-    st.running_users.insert(run_key.to_string());
-}
-
 fn remove_running_user(run_key: &str) {
     let mut st = task_state().lock().unwrap_or_else(|e| e.into_inner());
     st.running_users.remove(run_key);
-}
-
-fn any_running_user() -> bool {
-    let st = task_state().lock().unwrap_or_else(|e| e.into_inner());
-    !st.running_users.is_empty()
 }
 
 pub fn has_active_tasks() -> bool {
@@ -329,6 +319,66 @@ pub fn has_active_tasks() -> bool {
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         !matches!(status, "done" | "failed")
     })
+}
+
+/// 单次加锁完成“检查是否已有任务 + 占位”，避免并发点击同时通过检查。
+fn try_reserve_running_user(run_key: &str) -> bool {
+    let mut st = task_state().lock().unwrap_or_else(|e| e.into_inner());
+    if !st.running_users.is_empty() {
+        return false;
+    }
+    st.running_users.insert(run_key.to_string());
+    true
+}
+
+/// “正在运行”标记的 RAII 守卫：离开作用域（包括 panic 展开）时必定释放。
+struct RunSlotGuard {
+    run_key: String,
+}
+
+impl RunSlotGuard {
+    fn reserve(run_key: &str) -> Option<Self> {
+        if try_reserve_running_user(run_key) {
+            Some(Self {
+                run_key: run_key.to_string(),
+            })
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for RunSlotGuard {
+    fn drop(&mut self) {
+        remove_running_user(&self.run_key);
+    }
+}
+
+/// 临时人脸照片清理守卫：无论正常结束、提前报错还是线程 panic 都会删除。
+struct TempFaceGuard {
+    path: Option<String>,
+    log_tag: &'static str,
+}
+
+impl TempFaceGuard {
+    fn new(path: Option<String>, log_tag: &'static str) -> Self {
+        Self { path, log_tag }
+    }
+
+    fn cleanup(&mut self) {
+        if let Some(path) = self.path.take() {
+            if Path::new(&path).exists() {
+                let _ = fs::remove_file(&path);
+                log_info!("[/yun_run] {}: 临时人脸照片已删除", self.log_tag);
+            }
+        }
+    }
+}
+
+impl Drop for TempFaceGuard {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
 }
 
 pub fn api_get_task(task_id: &str) -> AppResult<Value> {
@@ -402,82 +452,165 @@ fn run_yun_with_auth_retry(
     }
 }
 
+/// 后台任务收尾守卫：无论正常结束、提前返回还是线程 panic，
+/// 都会释放“运行中”占位、取消标志、临时人脸文件，并确保任务表不卡在“运行中”。
+struct RunCleanup {
+    task_id: String,
+    slot: Option<RunSlotGuard>,
+    temp_face: TempFaceGuard,
+    resources_released: bool,
+    finished: bool,
+}
+
+impl RunCleanup {
+    fn new(task_id: String, slot: RunSlotGuard, temp_face: TempFaceGuard) -> Self {
+        Self {
+            task_id,
+            slot: Some(slot),
+            temp_face,
+            resources_released: false,
+            finished: false,
+        }
+    }
+
+    fn release_resources(&mut self) {
+        if self.resources_released {
+            return;
+        }
+        self.resources_released = true;
+        drop(self.slot.take());
+        {
+            let mut st = task_state().lock().unwrap_or_else(|e| e.into_inner());
+            st.cancels.remove(&self.task_id);
+        }
+        self.temp_face.cleanup();
+    }
+
+    fn finish(mut self, user: &str, school_code: &str, status: &str, result_str: &str) {
+        self.release_resources();
+        if status == "done" {
+            records::mark_daily_run_done(school_code, user);
+        }
+        mark_task(&self.task_id, status, result_str);
+        log_info!(
+            "[/yun_run] task_id={} status={} result={}",
+            self.task_id,
+            status,
+            result_str
+        );
+        self.finished = true;
+    }
+}
+
+impl Drop for RunCleanup {
+    fn drop(&mut self) {
+        self.release_resources();
+        if self.finished {
+            return;
+        }
+        let current = {
+            let st = task_state().lock().unwrap_or_else(|e| e.into_inner());
+            st.rows
+                .get(&self.task_id)
+                .and_then(|row| row.get("status"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        if matches!(current.as_str(), "pending" | "running") {
+            mark_task(
+                &self.task_id,
+                "failed",
+                "任务异常终止（内部错误），请重试或查看日志",
+            );
+            log_error!(
+                "[/yun_run] task_id={} 异常结束（未正常收尾），已标记失败并清理资源",
+                self.task_id
+            );
+        }
+    }
+}
+
 fn do_yun_run(
     task_id: String,
     user: String,
     mut params: upstream::YunRunParams,
     cancel: Arc<AtomicBool>,
-    temp_face: Option<String>,
+    temp_face: TempFaceGuard,
+    slot: RunSlotGuard,
 ) {
-    let run_key = format!("{}:{}", params.school_code.trim(), user.trim());
-    let mut status = "failed".to_string();
-    let result_str: String;
+    let school_code = params.school_code.clone();
+    let cleanup = RunCleanup::new(task_id.clone(), slot, temp_face);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut status = "failed".to_string();
+        let result_str: String;
 
-    let pre = services::ensure_run_token(&mut params, &format!("task={}", task_id));
-    if let Err(e) = pre {
-        result_str = e.detail;
-    } else {
-        log_info!(
-            "[/yun_run] {}后台任务启动 task_id={} 目标={}m 人脸={}",
-            if params.fast { "快速" } else { "慢速" },
-            task_id,
-            params.target_distance,
-            if params.face_image_paths.is_empty() { "无" } else { "有" }
-        );
-        mark_task(
-            &task_id,
-            "running",
-            &format!("目标 {} 米，正在上报", params.target_distance),
-        );
-        match run_yun_with_auth_retry(&mut params, &task_id, &cancel) {
-            Ok(v) => {
-                if !v.is_object() {
-                    status = "failed".into();
-                    result_str = "这次跑步没有产生任何上报包，成绩未提交（先确认该跑区勾选了轨迹）".into();
-                } else if v.get("qualified").and_then(|q| q.as_bool()) == Some(false) {
-                    let reason = match v.get("reason") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(other) => other.to_string(),
-                        None => "未知".to_string(),
-                    };
-                    status = "failed".into();
-                    result_str = format!("本次成绩不合格：{}", reason);
-                } else {
-                    status = "done".into();
-                    result_str = serde_json::to_string(&v).unwrap_or_default();
+        let pre = services::ensure_run_token(&mut params, &format!("task={}", task_id));
+        if let Err(e) = pre {
+            result_str = e.detail;
+        } else {
+            log_info!(
+                "[/yun_run] {}后台任务启动 task_id={} 目标={}m 人脸={}",
+                if params.fast { "快速" } else { "慢速" },
+                task_id,
+                params.target_distance,
+                if params.face_image_paths.is_empty() { "无" } else { "有" }
+            );
+            mark_task(
+                &task_id,
+                "running",
+                &format!("目标 {} 米，正在上报", params.target_distance),
+            );
+            match run_yun_with_auth_retry(&mut params, &task_id, &cancel) {
+                Ok(v) => {
+                    if !v.is_object() {
+                        status = "failed".into();
+                        result_str = "这次跑步没有产生任何上报包，成绩未提交（先确认该跑区勾选了轨迹）".into();
+                    } else if v.get("qualified").and_then(|q| q.as_bool()) == Some(false) {
+                        let reason = match v.get("reason") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(other) => other.to_string(),
+                            None => "未知".to_string(),
+                        };
+                        status = "failed".into();
+                        result_str = format!("本次成绩不合格：{}", reason);
+                    } else {
+                        status = "done".into();
+                        result_str = serde_json::to_string(&v).unwrap_or_default();
+                    }
                 }
-            }
-            Err(e) => {
-                if cancel.load(Ordering::Relaxed) {
-                    result_str = "任务被取消".into();
-                } else {
-                    result_str = e.detail;
+                Err(e) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        result_str = "任务被取消".into();
+                    } else {
+                        result_str = e.detail;
+                    }
                 }
             }
         }
-    }
-
-    remove_running_user(&run_key);
-    {
-        let mut st = task_state().lock().unwrap_or_else(|e| e.into_inner());
-        st.cancels.remove(&task_id);
-    }
-    if let Some(path) = &temp_face {
-        if Path::new(path).exists() {
-            let _ = fs::remove_file(path);
-            log_info!("[/yun_run] 慢速: 临时人脸照片已删除 task_id={}", task_id);
+        (status, result_str)
+    }));
+    match outcome {
+        Ok((status, result_str)) => cleanup.finish(&user, &school_code, &status, &result_str),
+        Err(payload) => {
+            let panic_msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "未知 panic".to_string());
+            log_error!(
+                "[/yun_run] task_id={} 后台线程 panic：{}",
+                task_id,
+                panic_msg
+            );
+            cleanup.finish(
+                &user,
+                &school_code,
+                "failed",
+                "任务异常终止（内部错误），请重试或查看日志",
+            );
         }
     }
-    mark_task(&task_id, &status, &result_str);
-    if status == "done" {
-        records::mark_daily_run_done(&params.school_code, &user);
-    }
-    log_info!(
-        "[/yun_run] task_id={} status={} result={}",
-        task_id,
-        status,
-        result_str
-    );
 }
 
 use std::path::Path;
@@ -600,18 +733,18 @@ pub fn api_yun_run(req: &YunRunRequest) -> AppResult<Value> {
         picked_tracks.join("、")
     );
     let run_key = format!("{}:{}", req.school_code.trim(), req.user.trim());
-    if any_running_user() {
-        return Err(AppError::new("当前已有跑步任务在运行，请稍后再试"));
-    }
+    // 单次加锁检查并占位：并发点击时只有一个请求能通过，后续占位由守卫保证必定释放
+    let slot = RunSlotGuard::reserve(&run_key)
+        .ok_or_else(|| AppError::new("当前已有跑步任务在运行，请稍后再试"))?;
 
-    let mut temp_face: Option<String> = None;
+    let mut temp_face_path: Option<String> = None;
     let mut face_paths: Vec<String> = Vec::new();
     if let Some(b64) = req.face_base64.as_deref().filter(|s| !s.is_empty()) {
         let path = resolve_face_file(b64)?;
-        temp_face = Some(path.clone());
+        temp_face_path = Some(path.clone());
         face_paths.push(path);
     } else {
-        let pool = faces::active_paths();
+        let pool = faces::all_paths();
         if !pool.is_empty() {
             face_paths = pool;
         }
@@ -619,16 +752,11 @@ pub fn api_yun_run(req: &YunRunRequest) -> AppResult<Value> {
     params.face_image_paths = face_paths;
 
     if req.fast == Some(true) && !req.background {
+        let mut temp_face = TempFaceGuard::new(temp_face_path, "快速");
         services::ensure_run_token(&mut params, "fast_run")?;
-        add_running_user(&run_key);
         let res = upstream::yun_run(&params, &mut |_| {});
-        remove_running_user(&run_key);
-        if let Some(f) = &temp_face {
-            if Path::new(f).exists() {
-                let _ = fs::remove_file(f);
-                log_info!("[/yun_run] 快速: 临时人脸照片已删除");
-            }
-        }
+        drop(slot);
+        temp_face.cleanup();
         let result = match res {
             Ok(v) => v,
             Err(e) => {
@@ -670,7 +798,6 @@ pub fn api_yun_run(req: &YunRunRequest) -> AppResult<Value> {
                 "_updated_ts": now,
             }),
         );
-        st.running_users.insert(run_key.clone());
     }
     let cancel = Arc::new(AtomicBool::new(false));
     params.cancel = Some(cancel.clone());
@@ -680,9 +807,10 @@ pub fn api_yun_run(req: &YunRunRequest) -> AppResult<Value> {
     }
     let task_id_for_thread = task_id.clone();
     let user_for_thread = req.user.clone();
-    let temp_face_cleanup = temp_face.clone();
+    let temp_guard = TempFaceGuard::new(temp_face_path, "后台");
     let params_for_thread = params;
     let cancel_for_thread = cancel.clone();
+    let slot_for_thread = slot;
     let spawn_res = thread::Builder::new()
         .name(format!("fxxk-run-{}", task_id.chars().take(8).collect::<String>()))
         .spawn(move || {
@@ -691,7 +819,8 @@ pub fn api_yun_run(req: &YunRunRequest) -> AppResult<Value> {
                 user_for_thread,
                 params_for_thread,
                 cancel_for_thread,
-                temp_face_cleanup,
+                temp_guard,
+                slot_for_thread,
             );
         });
     if let Err(e) = spawn_res {
@@ -700,9 +829,6 @@ pub fn api_yun_run(req: &YunRunRequest) -> AppResult<Value> {
             st.rows.remove(&task_id);
             st.running_users.remove(&run_key);
             st.cancels.remove(&task_id);
-        }
-        if let Some(f) = &temp_face {
-            let _ = fs::remove_file(f);
         }
         return Err(AppError::new(format!("创建跑步任务失败：{}", e)));
     }
@@ -721,4 +847,66 @@ pub fn running_task_count() -> usize {
             matches!(status, "pending" | "running")
         })
         .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_state_guards_release_and_mark_failed_on_unwind() {
+        let key_a = "unit-school:unit-user-a";
+        let key_b = "unit-school:unit-user-b";
+        let slot_a = RunSlotGuard::reserve(key_a).expect("首次占位应成功");
+        assert!(
+            RunSlotGuard::reserve(key_b).is_none(),
+            "已有任务占位时，第二次占位必须失败"
+        );
+        drop(slot_a);
+
+        let tmp = std::env::temp_dir().join(format!(
+            "fxxk_runner_guard_test_{}.jpg",
+            std::process::id()
+        ));
+        fs::write(&tmp, b"x").unwrap();
+        let tmp_path = tmp.to_string_lossy().to_string();
+
+        let task_id = "unit-task-panic-cleanup".to_string();
+        {
+            let mut st = task_state().lock().unwrap_or_else(|e| e.into_inner());
+            st.rows.insert(
+                task_id.clone(),
+                json!({
+                    "task_id": task_id,
+                    "status": "running",
+                    "result": Value::Null,
+                    "progress": {},
+                }),
+            );
+        }
+        let slot = RunSlotGuard::reserve(key_a).expect("释放后应可再次占位");
+        let guard = RunCleanup::new(
+            task_id.clone(),
+            slot,
+            TempFaceGuard::new(Some(tmp_path.clone()), "test"),
+        );
+        drop(guard); // 模拟线程 panic 展开：未调用 finish 直接 drop
+
+        let row = api_get_task(&task_id).expect("任务应仍在表里");
+        assert_eq!(row.get("status").and_then(|v| v.as_str()), Some("failed"));
+        assert!(row
+            .get("result")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .contains("异常终止"));
+        assert!(!Path::new(&tmp_path).exists(), "临时人脸照片应已清理");
+
+        let slot_b = RunSlotGuard::reserve(key_b).expect("任务收尾后占位应已释放");
+        drop(slot_b);
+        task_state()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .rows
+            .remove(&task_id);
+    }
 }

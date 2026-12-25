@@ -258,8 +258,9 @@ fn main() {
                 let proxy_call = proxy_ipc.clone();
                 let method_call = method.clone();
                 let args_call = args.clone();
+                let name_part: String = method.chars().take(12).collect();
                 let spawn = thread::Builder::new()
-                    .name(format!("fxxk-rpc-{}", &method[..method.len().min(12)]))
+                    .name(format!("fxxk-rpc-{}", name_part))
                     .spawn(move || {
                         let result = services::bridge_call(&method_call, &args_call);
                         send_result(&proxy_call, id, result);

@@ -87,13 +87,6 @@ fn finish_res(res: AppResult<Value>) -> Value {
     }
 }
 
-fn finish_str(res: Result<Value, String>) -> Value {
-    match res {
-        Ok(v) => v,
-        Err(e) => err_val(e),
-    }
-}
-
 // ── 当前会话 ────────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -290,9 +283,10 @@ pub fn api_login(payload: &Value) -> AppResult<Value> {
         req_device_name.clone()
     };
     if !provided_uuid.is_empty() {
+        let preview: String = device_uuid.chars().take(12).collect();
         log_info!(
             "[/login] 使用指定设备 ID {}…（共 {} 位）",
-            &device_uuid[..device_uuid.len().min(12)],
+            preview,
             device_uuid.len()
         );
     }
@@ -321,6 +315,9 @@ pub fn api_login(payload: &Value) -> AppResult<Value> {
         return Err(AppError::new(detail));
     }
     let info = upstream::get_student_info(&school_url, &device_uuid, &device_name, &token);
+    if !login_has_profile_identity(&info) {
+        log_warn!("[/login] getStudentInfo 未返回姓名/学号 user={}", user);
+    }
     let run_areas = match upstream::get_home_run_info(&school_url, &device_uuid, &device_name, &token) {
         Ok(Some(v)) => v,
         Ok(None) => Vec::new(),
@@ -355,6 +352,17 @@ pub fn api_login(payload: &Value) -> AppResult<Value> {
     Ok(result)
 }
 
+/// 只有登录结果里带真实姓名或学号，才允许覆盖本机水印资料；
+/// 避免 getStudentInfo 偶发失败（返回空对象）时把水印冲成“未知用户/未提供”。
+fn login_has_profile_identity(data: &Value) -> bool {
+    ["realName", "studentId"].iter().any(|key| {
+        data.get(*key)
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    })
+}
+
 /// bridge.login：登录成功后保存会话（token/可选密码加密）并同步实名水印。
 pub fn bridge_login(payload: &Value) -> Value {
     let req_school = p_trim(payload, "school_code");
@@ -379,8 +387,12 @@ pub fn bridge_login(payload: &Value) -> Value {
             .unwrap_or(&req_school)
             .to_string();
         school::clear_school_stale(&code);
-        if let Err(e) = license().update_profile_from_login(&data) {
-            log_warn!("[watermark] 从登录结果同步实名信息失败：{}", e);
+        if login_has_profile_identity(&data) {
+            if let Err(e) = license().update_profile_from_login(&data) {
+                log_warn!("[watermark] 从登录结果同步实名信息失败：{}", e);
+            }
+        } else {
+            log_warn!("[watermark] 登录结果缺少真实姓名/学号，保留原水印资料");
         }
     }
     data
@@ -420,8 +432,12 @@ pub fn session_restore(payload: &Value) -> Value {
     if let Err(e) = accounts::remember_session(&d, pw_opt) {
         log_warn!("[bridge] 恢复会话后写回账号库失败：{}", e);
     }
-    if let Err(e) = license().update_profile_from_login(&d) {
-        log_warn!("[watermark] 从恢复的会话同步实名信息失败：{}", e);
+    if login_has_profile_identity(&d) {
+        if let Err(e) = license().update_profile_from_login(&d) {
+            log_warn!("[watermark] 从恢复的会话同步实名信息失败：{}", e);
+        }
+    } else {
+        log_warn!("[watermark] 恢复的会话缺少真实姓名/学号，保留原水印资料");
     }
     if !password.is_empty() {
         let u = d.get("user").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1171,70 +1187,22 @@ pub fn api_track_status(school_code: &str, ra_names: &[String]) -> AppResult<Val
     records::api_track_status(school_code, ra_names)
 }
 
-// ── 人脸方案 / 照片 ─────────────────────────────────────────────────
+// ── 人脸照片 ────────────────────────────────────────────────────────
 
 fn faces_dir() -> PathBuf {
     paths::data_dir().join("faces")
 }
 
-fn face_files() -> Vec<PathBuf> {
-    let dir = faces_dir();
-    let Ok(rd) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = rd
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .and_then(|s| s.to_str())
-                    .map(|s| s.eq_ignore_ascii_case("jpg"))
-                    .unwrap_or(false)
-        })
-        .collect();
-    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-    files
-}
-
-pub fn api_face_list(payload: &Value) -> Value {
-    let profiles = faces::status();
-    let active = profiles.get("active").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let mut profile = p_trim(payload, "profile");
-    if profile.is_empty() {
-        profile = active.clone();
-    }
-    let mut names: Vec<String> = Vec::new();
-    if let Some(rows) = profiles.get("profiles").and_then(|v| v.as_array()) {
-        if let Some(row) = rows.iter().find(|r| r.get("name").and_then(|v| v.as_str()) == Some(profile.as_str())) {
-            if let Some(photos) = row.get("photos").and_then(|v| v.as_array()) {
-                for ph in photos {
-                    if let Some(s) = ph.as_str() {
-                        names.push(s.to_string());
-                    }
-                }
-            }
-        }
-    }
-    let photos: Vec<Value> = face_files()
+pub fn api_face_list(_payload: &Value) -> Value {
+    let photos: Vec<Value> = faces::photo_names()
         .into_iter()
-        .filter(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .map(|n| names.iter().any(|x| x == n))
-                .unwrap_or(false)
-        })
-        .filter_map(|p| {
-            let name = p.file_name()?.to_str()?.to_string();
-            let size = fs::metadata(&p).ok()?.len();
+        .filter_map(|name| {
+            let path = faces_dir().join(&name);
+            let size = fs::metadata(&path).ok()?.len();
             Some(json!({"name": name, "size": size}))
         })
         .collect();
-    json!({
-        "photos": photos,
-        "profiles": profiles.get("profiles").cloned().unwrap_or(json!([])),
-        "active": active,
-    })
+    json!({"photos": photos})
 }
 
 pub fn api_face_add(payload: &Value) -> AppResult<Value> {
@@ -1268,57 +1236,18 @@ pub fn api_face_add(payload: &Value) -> AppResult<Value> {
         .unwrap_or(0);
     let name = format!("face_{}.jpg", millis);
     fs::write(dir.join(&name), &raw).map_err(|e| AppError::new(format!("保存照片失败：{}", e)))?;
-    let mut profile = p_trim(payload, "profile");
-    if profile.is_empty() {
-        let st = faces::status();
-        let active = st.get("active").and_then(|v| v.as_str()).unwrap_or("");
-        profile = if active.is_empty() { "方案一".to_string() } else { active.to_string() };
+    if let Err(e) = faces::add_photo(&name) {
+        let _ = fs::remove_file(dir.join(&name));
+        return Err(AppError::new(format!("照片已保存，但加入照片列表失败：{}", e)));
     }
-    let st = faces::status();
-    let has_profiles = st
-        .get("profiles")
-        .and_then(|v| v.as_array())
-        .map(|a| !a.is_empty())
-        .unwrap_or(false);
-    if !has_profiles {
-        faces::add_profile(&profile).map_err(|e| AppError::new(format!("照片已保存，但加入方案失败：{}", e)))?;
-    } else {
-        let exists = st
-            .get("profiles")
-            .and_then(|v| v.as_array())
-            .map(|rows| rows.iter().any(|r| r.get("name").and_then(|v| v.as_str()) == Some(profile.as_str())))
-            .unwrap_or(false);
-        if !exists {
-            faces::add_profile(&profile).map_err(|e| AppError::new(format!("照片已保存，但加入方案失败：{}", e)))?;
-            faces::select_profile(&profile).map_err(|e| AppError::new(format!("照片已保存，但加入方案失败：{}", e)))?;
-        }
-    }
-    faces::add_photo(&profile, &name)
-        .map_err(|e| AppError::new(format!("照片已保存，但加入方案失败：{}", e)))?;
     let warning = check.get("warning").and_then(|v| v.as_str()).unwrap_or("").to_string();
     Ok(json!({"name": name, "warning": warning}))
 }
 
 pub fn api_face_delete(payload: &Value) -> AppResult<Value> {
-    let name = Path::new(&p_str(payload, "name"))
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_string();
-    let f = faces_dir().join(&name);
-    if name.is_empty() || !f.is_file() {
-        return Err(AppError::new("文件不存在"));
-    }
-    let mut profile = p_trim(payload, "profile");
-    if profile.is_empty() {
-        profile = faces::status()
-            .get("active")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-    }
-    faces::remove_photo(&profile, &name).map_err(AppError::new)?;
-    Ok(json!({"ok": true, "profile": profile, "removed": name}))
+    let name = p_str(payload, "name");
+    faces::remove_photo(&name).map_err(AppError::new)?;
+    Ok(json!({"ok": true, "removed": name.trim()}))
 }
 
 pub fn api_face_get(payload: &Value) -> AppResult<Value> {
@@ -1336,28 +1265,30 @@ pub fn api_face_get(payload: &Value) -> AppResult<Value> {
 }
 
 pub fn api_face_next() -> AppResult<Value> {
-    let files = face_files();
+    let files = faces::all_paths();
     if files.is_empty() {
         return Err(AppError::new("没有人脸照片"));
     }
-    let random_idx;
     let pick = if crate::license::is_activated() {
-        let dir = faces_dir();
-        let cursor = dir.join(".cursor");
+        let cursor = faces_dir().join(".cursor");
         let idx = fs::read_to_string(&cursor)
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(0);
-        let pick = &files[idx % files.len()];
+        let picked = files[idx % files.len()].clone();
         let _ = fs::write(&cursor, (idx + 1).to_string());
-        pick
+        picked
     } else {
         // 未激活：不去重、不轮换，每次随机取一张，不推进游标
-        random_idx = rand::Rng::gen_range(&mut rand::thread_rng(), 0..files.len());
-        &files[random_idx]
+        let idx = rand::Rng::gen_range(&mut rand::thread_rng(), 0..files.len());
+        files[idx].clone()
     };
-    let raw = fs::read(pick).map_err(|e| AppError::new(format!("读取照片失败：{}", e)))?;
-    let name = pick.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let raw = fs::read(&pick).map_err(|e| AppError::new(format!("读取照片失败：{}", e)))?;
+    let name = Path::new(&pick)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
     Ok(json!({"name": name, "data_base64": base64::engine::general_purpose::STANDARD.encode(raw)}))
 }
 
@@ -1443,16 +1374,6 @@ pub fn bridge_call(method: &str, raw_payload: &Value) -> Value {
             json!({"ok": true})
         }
         "daily_run" => records::api_daily_run(&payload),
-        "face_profiles_status" => faces::status(),
-        "face_profile_add" => finish_str(faces::add_profile(&p_str(&payload, "name"))),
-        "face_profile_select" => finish_str(faces::select_profile(&p_str(&payload, "name"))),
-        "face_profile_rename" => {
-            finish_str(faces::rename_profile(&p_str(&payload, "old"), &p_str(&payload, "new")))
-        }
-        "face_profile_delete" => finish_str(faces::remove_profile(&p_str(&payload, "name"))),
-        "face_profile_photo_remove" => {
-            finish_str(faces::remove_photo(&p_str(&payload, "profile"), &p_str(&payload, "name")))
-        }
         "credentials_status" => secure_store::status(),
         "credentials_clear" => secure_store::clear(),
         "export_records" => finish_res(api_export_records(&payload)),
@@ -1550,4 +1471,19 @@ pub fn bridge_call(method: &str, raw_payload: &Value) -> Value {
 /// 运行期所有后台任务是否都已空闲（退出时可参考）。
 pub fn has_active_work() -> bool {
     runner::has_active_tasks()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_identity_guard_requires_real_name_or_student_id() {
+        assert!(login_has_profile_identity(&json!({"realName": "林一舟"})));
+        assert!(login_has_profile_identity(&json!({"studentId": "2026010101"})));
+        assert!(!login_has_profile_identity(&json!({})));
+        assert!(!login_has_profile_identity(&json!({"realName": "", "studentId": "   "})));
+        assert!(!login_has_profile_identity(&Value::Null));
+        assert!(!login_has_profile_identity(&json!({"realName": null, "studentId": 123})));
+    }
 }

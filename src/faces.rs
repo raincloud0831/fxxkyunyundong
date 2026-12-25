@@ -1,4 +1,4 @@
-//! 人脸照片质检、方案库与轮换取片。
+//! 人脸照片质检、照片列表与轮换取片。
 
 use rand::seq::SliceRandom;
 use serde_json::{json, Value};
@@ -109,30 +109,23 @@ pub fn validate(data: &[u8]) -> Value {
     json!({"ok": errors.is_empty(), "errors": errors, "warning": warning, "detail": detail})
 }
 
-// ── 方案库 ───────────────────────────────────────────────────────────
+// ── 照片列表 ─────────────────────────────────────────────────────────
+// 面向单账号，不再区分“方案”：当前启用的照片记录在 data/faces.json，
+// 照片文件本身仍保存在 data/faces/*.jpg。
 
 fn faces_dir() -> PathBuf {
     crate::paths::data_dir().join("faces")
 }
 
-fn profiles_path() -> PathBuf {
+fn photos_path() -> PathBuf {
+    crate::paths::data_dir().join("faces.json")
+}
+
+fn legacy_profiles_path() -> PathBuf {
     crate::paths::data_dir().join("face_profiles.json")
 }
 
-static PROFILE_LOCK: Mutex<()> = Mutex::new(());
-
-fn valid_name(value: &str) -> Result<String, String> {
-    let text = value.trim();
-    let bad = text.is_empty()
-        || text == "."
-        || text == ".."
-        || text.chars().count() > 40
-        || text.chars().any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n'));
-    if bad {
-        return Err("方案名不能为空，且不能包含路径或特殊字符".to_string());
-    }
-    Ok(text.to_string())
-}
+static PHOTO_LOCK: Mutex<()> = Mutex::new(());
 
 fn valid_photo(value: &str) -> Result<String, String> {
     let text = Path::new(value)
@@ -145,233 +138,191 @@ fn valid_photo(value: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
-fn load_profiles() -> Value {
-    let path = profiles_path();
-    if !path.is_file() {
-        return json!({"active": "", "profiles": []});
-    }
-    match fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()) {
-        Some(raw) if raw.is_object() => json!({
-            "active": raw.get("active").and_then(|v| v.as_str()).unwrap_or(""),
-            "profiles": raw.get("profiles").and_then(|v| v.as_array()).cloned().unwrap_or_default(),
-        }),
-        _ => json!({"active": "", "profiles": []}),
-    }
-}
-
-fn save_profiles(data: &Value) -> Result<(), String> {
-    crate::paths::write_json_atomic(&profiles_path(), data, true).map_err(|e| e.to_string())
-}
-
-/// 规范化方案库；首次使用时已有照片自动归入默认方案「方案一」。
-fn public_profiles(data: &Value) -> Value {
-    if data.get("profiles").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) && !profiles_path().is_file() {
-        let faces = faces_dir();
-        let mut photos: Vec<String> = Vec::new();
-        if faces.is_dir() {
-            if let Ok(rd) = fs::read_dir(&faces) {
-                let mut names: Vec<String> = rd
-                    .filter_map(|e| e.ok())
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|n| n.to_ascii_lowercase().ends_with(".jpg"))
-                    .collect();
-                names.sort_by_key(|a| a.to_lowercase());
-                photos = names;
-            }
-        }
-        if !photos.is_empty() {
-            let upgraded = json!({
-                "active": "方案一",
-                "profiles": [{"name": "方案一", "photos": photos}],
-            });
-            let _ = save_profiles(&upgraded);
-            return public_profiles_no_migrate(&upgraded);
-        }
-    }
-    public_profiles_no_migrate(data)
-}
-
-fn public_profiles_no_migrate(data: &Value) -> Value {
-    let mut names: Vec<String> = Vec::new();
-    let mut rows: Vec<Value> = Vec::new();
-    for row in data.get("profiles").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
-        let Some(name) = row.get("name").and_then(|v| v.as_str()).and_then(|s| valid_name(s).ok()) else {
-            continue;
-        };
-        if names.contains(&name) {
-            continue;
-        }
-        let mut photos: Vec<String> = Vec::new();
-        for raw in row.get("photos").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
-            let Some(photo) = raw.as_str().and_then(|s| valid_photo(s).ok()) else {
-                continue;
-            };
-            if !photos.contains(&photo) {
-                photos.push(photo);
-            }
-        }
-        rows.push(json!({"name": name, "photos": photos}));
-        names.push(name);
-    }
-    let active_raw = data.get("active").and_then(|v| v.as_str()).unwrap_or("");
-    let active = if names.iter().any(|n| n == active_raw) {
-        active_raw.to_string()
-    } else {
-        names.first().cloned().unwrap_or_default()
-    };
-    json!({"active": active, "profiles": rows})
-}
-
-pub fn status() -> Value {
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    public_profiles(&load_profiles())
-}
-
-pub fn add_profile(name: &str) -> Result<Value, String> {
-    let name = valid_name(name)?;
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = public_profiles(&load_profiles());
-    if data["profiles"].as_array().unwrap().iter().any(|r| r["name"] == name) {
-        return Err("方案名已存在".to_string());
-    }
-    data["profiles"].as_array_mut().unwrap().push(json!({"name": name, "photos": []}));
-    data["active"] = json!(name);
-    save_profiles(&data)?;
-    Ok(data)
-}
-
-pub fn select_profile(name: &str) -> Result<Value, String> {
-    let name = valid_name(name)?;
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = public_profiles(&load_profiles());
-    if !data["profiles"].as_array().unwrap().iter().any(|r| r["name"] == name) {
-        return Err("人脸方案不存在".to_string());
-    }
-    data["active"] = json!(name);
-    save_profiles(&data)?;
-    Ok(data)
-}
-
-pub fn rename_profile(old: &str, new: &str) -> Result<Value, String> {
-    let old = valid_name(old)?;
-    let new = valid_name(new)?;
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = public_profiles(&load_profiles());
-    let row = data["profiles"].as_array().unwrap().iter().position(|r| r["name"] == old);
-    let Some(idx) = row else {
-        return Err("人脸方案不存在".to_string());
-    };
-    if data["profiles"].as_array().unwrap().iter().enumerate().any(|(i, r)| i != idx && r["name"] == new) {
-        return Err("方案名已存在".to_string());
-    }
-    data["profiles"][idx]["name"] = json!(new);
-    if data["active"] == old {
-        data["active"] = json!(new);
-    }
-    save_profiles(&data)?;
-    Ok(data)
-}
-
-pub fn remove_profile(name: &str) -> Result<Value, String> {
-    let name = valid_name(name)?;
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = public_profiles(&load_profiles());
-    let before = data["profiles"].as_array().map(|a| a.len()).unwrap_or(0);
-    data["profiles"] = json!(data["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["name"] != name)
-        .cloned()
-        .collect::<Vec<_>>());
-    if before == data["profiles"].as_array().map(|a| a.len()).unwrap_or(0) {
-        return Err("人脸方案不存在".to_string());
-    }
-    if data["active"] == name {
-        data["active"] = json!("");
-    }
-    save_profiles(&data)?;
-    Ok(data)
-}
-
-pub fn add_photo(profile: &str, photo: &str) -> Result<Value, String> {
-    let profile = valid_name(profile)?;
-    let photo = valid_photo(photo)?;
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = public_profiles(&load_profiles());
-    let Some(idx) = data["profiles"].as_array().unwrap().iter().position(|r| r["name"] == profile) else {
-        return Err("人脸方案不存在".to_string());
-    };
-    let photos = data["profiles"][idx]["photos"].as_array_mut().unwrap();
-    if !photos.iter().any(|p| p.as_str() == Some(photo.as_str())) {
-        photos.push(json!(photo));
-    }
-    data["active"] = json!(profile);
-    save_profiles(&data)?;
-    Ok(data)
-}
-
-pub fn remove_photo(profile: &str, photo: &str) -> Result<Value, String> {
-    let profile = valid_name(profile)?;
-    let photo = valid_photo(photo)?;
-    let _g = PROFILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = public_profiles(&load_profiles());
-    let Some(idx) = data["profiles"].as_array().unwrap().iter().position(|r| r["name"] == profile) else {
-        return Err("人脸方案不存在".to_string());
-    };
-    data["profiles"][idx]["photos"] = json!(data["profiles"][idx]["photos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|p| p.as_str() != Some(photo.as_str()))
-        .cloned()
-        .collect::<Vec<_>>());
-    save_profiles(&data)?;
-    Ok(data)
-}
-
-pub fn paths_for(profile: &str) -> Vec<String> {
-    let name = profile.trim();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    let data = status();
-    let faces = faces_dir();
-    for row in data["profiles"].as_array().cloned().unwrap_or_default() {
-        if row["name"] == name {
-            return row["photos"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|p| p.as_str().map(|s| s.to_string()))
-                .map(|p| faces.join(p))
-                .filter(|p| p.is_file())
-                .map(|p| p.to_string_lossy().to_string())
-                .collect();
-        }
-    }
-    Vec::new()
-}
-
-pub fn active_paths() -> Vec<String> {
-    let data = status();
-    paths_for(data["active"].as_str().unwrap_or(""))
-}
-
-pub fn list_jpgs() -> Vec<PathBuf> {
+fn file_photo_names() -> Vec<String> {
     let dir = faces_dir();
-    let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(&dir) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let p = e.path();
-            if p.is_file() && p.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("jpg")).unwrap_or(false) {
-                out.push(p);
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n.to_ascii_lowercase().ends_with(".jpg"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn read_saved_photos() -> Option<Vec<String>> {
+    let path = photos_path();
+    if !path.is_file() {
+        return None;
+    }
+    let raw = fs::read_to_string(&path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let arr = val.get("photos")?.as_array()?;
+    let mut out: Vec<String> = Vec::new();
+    for item in arr {
+        if let Some(name) = item.as_str().and_then(|s| valid_photo(s).ok()) {
+            if !out.contains(&name) {
+                out.push(name);
             }
         }
     }
-    out.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    Some(out)
+}
+
+/// 旧版多方案数据迁移：把所有方案里的照片合并成单一列表（去重）。
+fn legacy_profile_photos() -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(legacy_profiles_path()) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let profiles = val
+        .get("profiles")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for row in &profiles {
+        for item in row
+            .get("photos")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+        {
+            if let Some(name) = item.as_str().and_then(|n| valid_photo(n).ok()) {
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+    }
     out
+}
+
+/// 当前生效的照片名（可能包含磁盘上已不存在的名字，展示/取路径时会过滤）。
+/// 新数据读 data/faces.json；旧版数据按启用方案迁移；两者都没有时使用 data/faces 下的全部照片。
+fn load_photo_names() -> Vec<String> {
+    if let Some(saved) = read_saved_photos() {
+        return saved;
+    }
+    if legacy_profiles_path().is_file() {
+        return legacy_profile_photos();
+    }
+    file_photo_names()
+}
+
+fn current_photo_files() -> Vec<(String, PathBuf)> {
+    let stored = load_photo_names();
+    let dir = faces_dir();
+    file_photo_names()
+        .into_iter()
+        .filter(|name| stored.iter().any(|s| s == name))
+        .map(|name| {
+            let path = dir.join(&name);
+            (name, path)
+        })
+        .filter(|(_, path)| path.is_file())
+        .collect()
+}
+
+/// 当前生效且磁盘上存在的照片名，按文件名排序。
+pub fn photo_names() -> Vec<String> {
+    current_photo_files().into_iter().map(|(name, _)| name).collect()
+}
+
+/// 当前生效且磁盘上存在的照片完整路径，按文件名排序。
+pub fn all_paths() -> Vec<String> {
+    current_photo_files()
+        .into_iter()
+        .map(|(_, path)| path.to_string_lossy().to_string())
+        .collect()
+}
+
+fn save_photo_names(names: &[String]) -> Result<(), String> {
+    crate::paths::write_json_atomic(&photos_path(), &json!({"photos": names}), true)
+        .map_err(|e| e.to_string())
+}
+
+/// 把已落盘的照片加入当前列表；保存列表失败时由调用方清理照片文件。
+pub fn add_photo(photo: &str) -> Result<(), String> {
+    let photo = valid_photo(photo)?;
+    let _g = PHOTO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = faces_dir();
+    let mut names: Vec<String> = load_photo_names()
+        .into_iter()
+        .filter(|name| dir.join(name).is_file())
+        .collect();
+    if !names.iter().any(|name| name == &photo) {
+        names.push(photo);
+    }
+    save_photo_names(&names)
+}
+
+/// 把本机照片文件移到系统回收站，可从回收站恢复。
+#[cfg(windows)]
+fn recycle_file(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
+        FOF_SILENT, FO_DELETE,
+    };
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("读取照片路径失败：{e}"))?
+            .join(path)
+    };
+    let mut wide: Vec<u16> = abs.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return Err("照片路径包含非法字符".to_string());
+    }
+    wide.push(0);
+    wide.push(0); // pFrom 需要双 NUL 结尾
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_DELETE;
+    op.pFrom = wide.as_ptr();
+    op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16;
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 {
+        return Err(format!("移到回收站失败（错误码 0x{:X}）", rc));
+    }
+    if op.fAnyOperationsAborted != 0 {
+        return Err("移到回收站被中止".to_string());
+    }
+    if path.exists() {
+        return Err("移到回收站失败：照片文件仍存在".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn recycle_file(path: &Path) -> Result<(), String> {
+    fs::remove_file(path).map_err(|e| format!("删除照片文件失败：{e}"))
+}
+
+/// 从当前列表移除照片，并把本机照片文件移到系统回收站。
+pub fn remove_photo(photo: &str) -> Result<(), String> {
+    let photo = valid_photo(photo)?;
+    let _g = PHOTO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = faces_dir();
+    let mut names: Vec<String> = load_photo_names()
+        .into_iter()
+        .filter(|name| dir.join(name).is_file())
+        .collect();
+    let listed = names.iter().any(|name| name == &photo);
+    let file = dir.join(&photo);
+    if !listed && !file.is_file() {
+        return Err("照片不存在".to_string());
+    }
+    names.retain(|name| name != &photo);
+    if file.is_file() {
+        recycle_file(&file)?;
+    }
+    save_photo_names(&names)
 }
 
 // ── 刷脸照片轮换 ─────────────────────────────────────────────────────
@@ -490,4 +441,22 @@ pub fn pick_face(paths: &[String], account_key: &str) -> Result<(String, usize, 
         .unwrap_or_else(|| unique[0].1.clone());
     let used_count = state[account_key][&pool_sig]["used"].as_array().map(|a| a.len()).unwrap_or(1);
     Ok((full, used_count, names.len()))
+}
+
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recycle_file_moves_unicode_photo_to_recycle_bin() {
+        let dir = std::env::temp_dir().join(format!("fxxk_recycle_test_测试_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("人脸照片_回收测试.jpg");
+        fs::write(&file, b"recycle-check").unwrap();
+        recycle_file(&file).expect("移到回收站应成功");
+        assert!(!file.exists(), "照片应已从原目录移走");
+        let _ = fs::remove_dir(&dir);
+    }
 }

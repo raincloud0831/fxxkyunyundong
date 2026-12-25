@@ -1,6 +1,7 @@
 //! 重构后的核心回归测试：激活/签发/水印、日志增量、导出、轨迹保存与桥接门禁。
 #![cfg_attr(not(feature = "admin-issuer"), allow(unused_imports, dead_code))]
 
+use base64::Engine as _;
 use fxxkyunyundong::activation::{
     build_machine_code, issue_token, load_signing_key_pem, normalize_machine_code,
     platform_machine_code, public_key_matches, verify_token, ActivationErrorKind,
@@ -290,7 +291,6 @@ fn issuer_binary_issues_and_logs() {
 }
 
 #[test]
-#[cfg(feature = "admin-issuer")]
 fn rewrite_smoke_services_and_logs() {
     let data_root = temp_dir("smoke");
     // 旧版 root/logs 目录应并入 data/logs
@@ -488,73 +488,89 @@ fn rewrite_smoke_services_and_logs() {
         fxxkyunyundong::activation::cached_machine_code().as_deref(),
         Some(machine.as_str())
     );
-    let token = issue_token(&key(), &machine, None).unwrap();
-    let activated = services::bridge_call("activation_activate", &json!({"code": token}));
-    assert_eq!(activated.get("activated").and_then(|v| v.as_bool()), Some(true));
-    // 激活后：人脸先做一轮 MD5 去重，再按去重后的照片轮换（一轮不重复、连续两次不同）
-    let mut prev_face: Option<String> = None;
-    let mut round_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for _ in 0..6 {
-        let (p, _, total) = fxxkyunyundong::faces::pick_face(&face_paths, "acct").unwrap();
-        assert_eq!(total, 2);
-        let name = Path::new(&p)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        assert_ne!(prev_face.as_deref(), Some(name.as_str()), "激活后连续两次不应抽到同一张");
-        prev_face = Some(name.clone());
-        round_seen.insert(name);
-    }
-    assert_eq!(round_seen.len(), 2, "激活后一轮内应覆盖全部照片: {round_seen:?}");
-    assert!(data_root.join("data").join("face_rotation.json").is_file());
-    // 同内容照片激活后按 MD5 去重：只保留排序在前的 c.jpg
-    for _ in 0..3 {
-        let (p, _, total) = fxxkyunyundong::faces::pick_face(&dup_paths, "dupacct").unwrap();
-        assert_eq!(
-            Path::new(&p).file_name().and_then(|s| s.to_str()),
-            Some("c.jpg"),
-            "激活后同内容照片应按 MD5 去重"
-        );
-        assert_eq!(total, 1);
-    }
-    // 激活后轨迹限制自动放开：可以新增第二条轨迹
-    let second_track =
-        fxxkyunyundong::records::track_upload("106", "限制测试场", &limit_track, "限制测试场", false, "");
-    assert!(second_track.is_ok(), "激活后应自动放开轨迹数量: {second_track:?}");
-    let q_after_act = fxxkyunyundong::records::api_track_query("106", "限制测试场", "").unwrap();
+    #[cfg(feature = "admin-issuer")]
+    activated_smoke_steps(&machine, &data_root, &face_paths, &dup_paths, &limit_track);
+
+    // 人脸照片：面向单账号，不再区分方案；旧版 face_profiles.json 的各方案照片合并成单一列表
+    let names_of = |v: &Value| -> Vec<String> {
+        v.get("photos")
+            .and_then(|p| p.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(!data_root.join("data").join("faces.json").exists());
+    // 没有 faces.json 也没有旧版方案文件时，data/faces 下全部 jpg 都作为当前照片
+    let list_all = services::bridge_call("face_list", &json!({}));
     assert_eq!(
-        q_after_act.get("can_create_track").and_then(|v| v.as_bool()),
-        Some(true),
-        "激活后应允许继续新建轨迹"
+        names_of(&list_all),
+        vec!["a.jpg", "b.jpg", "c.jpg", "d.jpg"],
+        "无方案文件时应列出全部照片: {list_all}"
     );
-
-    // 激活后业务方法可用
-    let models = services::bridge_call("device_models", &Value::Null);
-    assert_eq!(models.get("models").and_then(|v| v.as_array()).map(|a| a.len()), Some(10));
-    let version = services::bridge_call("set_app_version", &json!({"version": "v3.6.7"}));
-    assert_eq!(version.get("version").and_then(|v| v.as_str()), Some("3.6.7"));
-    let bad_ver = services::bridge_call("set_app_version", &json!({"version": "abc"}));
-    assert!(bad_ver.get("__error").is_some());
-    let opts = services::bridge_call("run_options_get", &json!({"school_code": "106"}));
-    assert!(opts.get("pace_range_min_per_km").is_some());
-    let saved = services::bridge_call(
-        "run_options_save",
-        &json!({"school_code": "106", "pace_range_min_per_km": [5.0, 99.0], "stride_range_m": [0.9, 0.8]}),
+    // 旧版多方案：各方案照片合并去重（方案一 a/c + 方案二 b -> a/b/c）
+    let legacy_profiles = json!({
+        "active": "方案二",
+        "profiles": [
+            {"name": "方案一", "photos": ["a.jpg", "c.jpg"]},
+            {"name": "方案二", "photos": ["b.jpg"]}
+        ]
+    });
+    fs::write(data_root.join("data").join("face_profiles.json"), legacy_profiles.to_string()).unwrap();
+    let list_legacy = services::bridge_call("face_list", &json!({}));
+    assert_eq!(
+        names_of(&list_legacy),
+        vec!["a.jpg", "b.jpg", "c.jpg"],
+        "旧版各方案照片应合并为单一列表: {list_legacy}"
     );
-    let pace = saved.get("pace_range_min_per_km").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(pace[0].as_f64(), Some(5.0));
-    assert_eq!(pace[1].as_f64(), Some(12.0));
-    let stride = saved.get("stride_range_m").and_then(|v| v.as_array()).unwrap();
-    assert!(stride[0].as_f64().unwrap() <= stride[1].as_f64().unwrap());
-
-    // 人脸方案桥接
-    let add = services::bridge_call("face_profile_add", &json!({"name": "测试方案"}));
-    assert!(add.get("profiles").is_some(), "add={add}");
-    let st = services::bridge_call("face_profiles_status", &Value::Null);
-    assert_eq!(st.get("active").and_then(|v| v.as_str()), Some("测试方案"));
-    let del = services::bridge_call("face_profile_delete", &json!({"name": "测试方案"}));
-    assert!(del.get("__error").is_none());
+    // 删除照片：移到系统回收站（文件从 data/faces 移除）并写入新的单一列表 faces.json
+    let del = services::bridge_call("face_delete", &json!({"name": "b.jpg"}));
+    assert!(del.get("__error").is_none(), "face_delete 应成功: {del}");
+    assert!(!face_dir.join("b.jpg").exists(), "face_delete 应把照片文件移出 data/faces（进入回收站）");
+    assert!(data_root.join("data").join("faces.json").is_file(), "应写入单一照片列表");
+    let list_after_del = services::bridge_call("face_list", &json!({}));
+    assert_eq!(names_of(&list_after_del), vec!["a.jpg", "c.jpg"], "删除后只应剩未删除照片: {list_after_del}");
+    let get_missing = services::bridge_call("face_get", &json!({"name": "b.jpg"}));
+    assert!(get_missing.get("__error").is_some(), "已删除照片不应再可读取: {get_missing}");
+    // 旧版方案接口已移除
+    let old_api = services::bridge_call("face_profile_add", &json!({"name": "旧方案"}));
+    assert!(old_api.get("__error").is_some(), "旧方案接口不应再可用: {old_api}");
+    // 上传一张通过质检的 JPEG（3:4，约 60KB）：应保存文件并加入列表
+    let mut jpg = vec![0xFFu8, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x04, 0x00, 0x03, 0x00];
+    jpg.resize(60 * 1024, 0);
+    jpg.extend_from_slice(&[0xFF, 0xD9]);
+    let add = services::bridge_call(
+        "face_add",
+        &json!({"data_base64": base64::engine::general_purpose::STANDARD.encode(&jpg)}),
+    );
+    assert!(add.get("__error").is_none(), "face_add 应成功: {add}");
+    let added = add.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    assert!(added.ends_with(".jpg"), "{add}");
+    assert!(face_dir.join(&added).is_file(), "新照片应落盘: {add}");
+    let list_after_add = services::bridge_call("face_list", &json!({}));
+    assert_eq!(
+        names_of(&list_after_add),
+        vec!["a.jpg".to_string(), "c.jpg".to_string(), added.clone()],
+        "新照片应加入列表: {list_after_add}"
+    );
+    let got = services::bridge_call("face_get", &json!({"name": added}));
+    assert!(
+        got.get("data_base64").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false),
+        "face_get 应返回照片数据: {got}"
+    );
+    assert_eq!(
+        fxxkyunyundong::faces::all_paths().len(),
+        3,
+        "all_paths 应只返回列表中存在的照片"
+    );
+    let bad_name = services::bridge_call("face_delete", &json!({"name": "../a.jpg"}));
+    assert!(bad_name.get("__error").is_some(), "非法照片名应被拒绝: {bad_name}");
+    let del2 = services::bridge_call("face_delete", &json!({"name": added}));
+    assert!(del2.get("__error").is_none(), "{del2}");
+    let list_final = services::bridge_call("face_list", &json!({}));
+    assert_eq!(names_of(&list_final), vec!["a.jpg", "c.jpg"], "{list_final}");
 
     // 日志增量读取：首次 reset，带 offset 只读新增，文件被替换/过大重新 reset
     let logs_dir = data_root.join("data").join("logs");
@@ -765,4 +781,78 @@ fn rewrite_smoke_services_and_logs() {
     let defs = run_options::load_run_options("999");
     assert!(defs.get("style").is_some());
     let _ = platform_machine_code();
+}
+
+/// 依赖 `secrets/issuer_private_key.pem` 签发激活码的激活后行为校验；
+/// 公开源码默认构建没有私钥，所以这一整段保留在 `admin-issuer` feature 下，
+/// 其余不依赖激活的功能已由 `rewrite_smoke_services_and_logs` 在默认构建直接覆盖。
+#[cfg(feature = "admin-issuer")]
+fn activated_smoke_steps(
+    machine: &str,
+    data_root: &Path,
+    face_paths: &[String],
+    dup_paths: &[String],
+    limit_track: &Value,
+) {
+    let token = issue_token(&key(), machine, None).unwrap();
+    let activated = services::bridge_call("activation_activate", &json!({"code": token}));
+    assert_eq!(activated.get("activated").and_then(|v| v.as_bool()), Some(true));
+
+    // 激活后：人脸先做一轮 MD5 去重，再按去重后的照片轮换（一轮不重复、连续两次不同）
+    let mut prev_face: Option<String> = None;
+    let mut round_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for _ in 0..6 {
+        let (p, _, total) = fxxkyunyundong::faces::pick_face(face_paths, "acct").unwrap();
+        assert_eq!(total, 2);
+        let name = Path::new(&p)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        assert_ne!(prev_face.as_deref(), Some(name.as_str()), "激活后连续两次不应抽到同一张");
+        prev_face = Some(name.clone());
+        round_seen.insert(name);
+    }
+    assert_eq!(round_seen.len(), 2, "激活后一轮内应覆盖全部照片: {round_seen:?}");
+    assert!(data_root.join("data").join("face_rotation.json").is_file());
+    // 同内容照片激活后按 MD5 去重：只保留排序在前的 c.jpg
+    for _ in 0..3 {
+        let (p, _, total) = fxxkyunyundong::faces::pick_face(dup_paths, "dupacct").unwrap();
+        assert_eq!(
+            Path::new(&p).file_name().and_then(|s| s.to_str()),
+            Some("c.jpg"),
+            "激活后同内容照片应按 MD5 去重"
+        );
+        assert_eq!(total, 1);
+    }
+    // 激活后轨迹限制自动放开：可以新增第二条轨迹
+    let second_track =
+        fxxkyunyundong::records::track_upload("106", "限制测试场", limit_track, "限制测试场", false, "");
+    assert!(second_track.is_ok(), "激活后应自动放开轨迹数量: {second_track:?}");
+    let q_after_act = fxxkyunyundong::records::api_track_query("106", "限制测试场", "").unwrap();
+    assert_eq!(
+        q_after_act.get("can_create_track").and_then(|v| v.as_bool()),
+        Some(true),
+        "激活后应允许继续新建轨迹"
+    );
+
+    // 激活后业务方法可用
+    let models = services::bridge_call("device_models", &Value::Null);
+    assert_eq!(models.get("models").and_then(|v| v.as_array()).map(|a| a.len()), Some(10));
+    let version = services::bridge_call("set_app_version", &json!({"version": "v3.6.7"}));
+    assert_eq!(version.get("version").and_then(|v| v.as_str()), Some("3.6.7"));
+    let bad_ver = services::bridge_call("set_app_version", &json!({"version": "abc"}));
+    assert!(bad_ver.get("__error").is_some());
+    let opts = services::bridge_call("run_options_get", &json!({"school_code": "106"}));
+    assert!(opts.get("pace_range_min_per_km").is_some());
+    let saved = services::bridge_call(
+        "run_options_save",
+        &json!({"school_code": "106", "pace_range_min_per_km": [5.0, 99.0], "stride_range_m": [0.9, 0.8]}),
+    );
+    let pace = saved.get("pace_range_min_per_km").and_then(|v| v.as_array()).unwrap();
+    assert_eq!(pace[0].as_f64(), Some(5.0));
+    assert_eq!(pace[1].as_f64(), Some(12.0));
+    let stride = saved.get("stride_range_m").and_then(|v| v.as_array()).unwrap();
+    assert!(stride[0].as_f64().unwrap() <= stride[1].as_f64().unwrap());
+
 }

@@ -411,15 +411,10 @@ body.dark .tab{color:#8f8f8f}
 body.dark .tab.on{color:#fff}
 body.dark .sicons{color:#f5f5f5}
 
-#face-profile.face-profile-select{width:100%;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:11px 13px;color:var(--ink);font:600 13px var(--font-ui);appearance:auto}
-#face-profile.face-profile-select option{background:var(--card);color:var(--ink)}
-body.dark #face-profile.face-profile-select{background:#111;color:#f2f2f2;color-scheme:dark;border-color:#2a2a2a}
-body.dark #face-profile.face-profile-select option{background:#111;color:#f2f2f2}
-
 /* 柔和字重：正文和控件不过粗 */
 .v-label,.set-hint,.set-info,.task-note,.m-err,.uuid-hint{font-weight:700}
 .m-btn,.seg button,.mchip,.pill,.statusbar,.tab{font-weight:700}
-.m-field input,.m-field select,.dd-btn,.set-row input,.plan-row input,#face-profile.face-profile-select{font-weight:700}
+.m-field input,.m-field select,.dd-btn,.set-row input,.plan-row input{font-weight:700}
 .task-card .t-num,.run-info .kv b,.dt-hero .km{font-weight:800}
 
 /* ── 黑白编辑风：细线、留白、收掉圆角和阴影 ── */
@@ -463,15 +458,15 @@ body.dark .set-hint{background:transparent;color:#b5b5b5}
 body.dark .set-hint.warn{background:transparent;color:#bbb}
 .set-info{border-top:1px solid var(--line);padding-top:12px;margin-top:9px}
 .m-field{gap:0;margin-bottom:18px}
-.m-field input,.m-field select,.dd-btn,.set-row input,.plan-row input,.face-profile-select{
+.m-field input,.m-field select,.dd-btn,.set-row input,.plan-row input{
   background:transparent!important;border:0!important;border-bottom:1px solid var(--line)!important;
   border-radius:0!important;padding:11px 0!important;box-shadow:none!important;
 }
-.m-field input:focus,.m-field select:focus,.dd-btn:focus,.set-row input:focus,.plan-row input:focus,.face-profile-select:focus{
+.m-field input:focus,.m-field select:focus,.dd-btn:focus,.set-row input:focus,.plan-row input:focus{
   border-bottom-color:var(--ink)!important;background:transparent!important;box-shadow:none!important;
 }
 body.dark .m-field input,body.dark .m-field select,body.dark .dd-btn,
-body.dark .set-row input,body.dark .plan-row input,body.dark .face-profile-select{
+body.dark .set-row input,body.dark .plan-row input{
   background:transparent!important;color:var(--ink);border-bottom-color:var(--line)!important;
 }
 .dd-btn{border-bottom:1px solid var(--line)!important;border-top:0!important;border-left:0!important;border-right:0!important}
@@ -595,18 +590,18 @@ body.dark .app-logo{background:linear-gradient(145deg,#f5f7f8,#b9c2ca);color:#0b
 .v-login h2{font-size:32px;letter-spacing:-.045em;margin-bottom:7px}
 .v-login .sub{font-size:10.5px;letter-spacing:.12em;margin-bottom:30px}
 .m-field{width:100%;gap:6px;margin-bottom:16px}
-.m-field input,.m-field select,.dd-btn,.set-row input,.plan-row input,.face-profile-select{
+.m-field input,.m-field select,.dd-btn,.set-row input,.plan-row input{
   width:100%;min-width:0;box-sizing:border-box;
   background:var(--glass-2)!important;color:var(--ink);
   border:1px solid var(--glass-border)!important;border-radius:15px!important;
   padding:12px 14px!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
   -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
 }
-.m-field input:focus,.m-field select:focus,.dd-btn:focus,.set-row input:focus,.plan-row input:focus,.face-profile-select:focus{
+.m-field input:focus,.m-field select:focus,.dd-btn:focus,.set-row input:focus,.plan-row input:focus{
   border-color:rgba(255,255,255,.95)!important;
   box-shadow:0 0 0 3px rgba(255,255,255,.13),inset 0 1px 0 rgba(255,255,255,.3)!important;
 }
-body.dark .m-field input,body.dark .m-field select,body.dark .dd-btn,body.dark .set-row input,body.dark .plan-row input,body.dark .face-profile-select{
+body.dark .m-field input,body.dark .m-field select,body.dark .dd-btn,body.dark .set-row input,body.dark .plan-row input{
   background:rgba(255,255,255,.055)!important;border-color:rgba(255,255,255,.2)!important;color:var(--ink);
 }
 .dd-btn{display:flex;border-radius:15px;border:1px solid var(--glass-border)!important}
@@ -943,13 +938,13 @@ button{cursor:pointer}
 
 /* ── 表单与下拉 ── */
 .m-field{display:grid;gap:6px;margin-bottom:12px;width:100%}
-.m-field input,.m-field select,.set-row input,.plan-row input,.plan-row select,.face-profile-select,.track-switch-select,#school-search,#in-uuid,#in-device-custom{
+.m-field input,.m-field select,.set-row input,.plan-row input,.plan-row select,.track-switch-select,#school-search,#in-uuid,#in-device-custom{
   width:100%;min-width:0;height:36px;padding:7px 12px!important;border:1px solid var(--wb-border)!important;border-radius:8px!important;
   background:var(--wb-card)!important;color:var(--wb-text)!important;font-family:var(--font-ui);font-size:13px!important;font-weight:400!important;line-height:1.4;
   outline:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;
 }
 .m-field input::placeholder,.plan-row input::placeholder,.set-row input::placeholder,#school-search::placeholder{color:var(--wb-border-strong)}
-.m-field input:focus,.m-field select:focus,.set-row input:focus,.plan-row input:focus,.plan-row select:focus,.face-profile-select:focus,#school-search:focus,#in-uuid:focus,#in-device-custom:focus{
+.m-field input:focus,.m-field select:focus,.set-row input:focus,.plan-row input:focus,.plan-row select:focus,#school-search:focus,#in-uuid:focus,#in-device-custom:focus{
   border-color:var(--wb-primary)!important;box-shadow:0 0 0 2px rgba(22,93,255,.12)!important;background:var(--wb-card)!important;
 }
 select option{background:var(--wb-card);color:var(--wb-text)}
@@ -1444,7 +1439,7 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
           </div>
           <div class="nav-group">
             <div class="nav-heading">账号</div>
-            <button type="button" class="nav-item" data-nav="faces"><span>人脸方案</span><span class="nav-tag">FACE</span></button>
+            <button type="button" class="nav-item" data-nav="faces"><span>人脸照片</span><span class="nav-tag">FACE</span></button>
           </div>
           <div class="nav-group">
             <div class="nav-heading">配置</div>
@@ -1604,23 +1599,17 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
           <p class="task-note" id="rec-note">导出会把本学期记录写到本机 data/exports/，不联网。</p>
         </div>
 
-        <!-- 人脸方案 -->
+        <!-- 人脸照片 -->
         <div class="view" id="view-faces">
-          <div class="page-head"><div><h2>人脸方案</h2><p>照片分组与人脸抽查素材管理。</p></div></div>
+          <div class="page-head"><div><h2>人脸照片</h2><p>照片只保存在本机，跑步时自动使用。</p></div></div>
           <section class="app-card page-card" id="acc-face">
-          <div class="set-hint" id="face-hint">方案与照片只保存在本机，跑步时使用当前方案。</div>
-          <div class="m-field"><select class="face-profile-select" id="face-profile"><option value="">暂无方案</option></select></div>
-          <div class="action-row">
-          <button class="m-btn sm gold" id="btn-face-profile-add" type="button">新建方案</button>
-          <button class="m-btn sm gold" id="btn-face-profile-rename" type="button">修改名称</button>
-          </div>
+          <div class="set-hint" id="face-hint">照片只保存在本机，跑步时自动使用。</div>
           <div class="fthumbs" id="fthumbs"></div>
-          <input accept="image/jpeg,.jpg,.jpeg" hidden="" id="in-faces" multiple="" type="file"/>
+          <input accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif,.jpg,.jpeg,.png,.webp,.bmp,.gif,.avif" hidden="" id="in-faces" multiple="" type="file"/>
           <div class="action-stack">
           <button class="m-btn sm" id="btn-add-face">添加照片（可多选）</button>
-          <button class="m-btn sm danger" id="btn-face-profile-delete">删除当前方案（不删除照片文件）</button>
           </div>
-          <div class="set-hint">方案可按用途自定义名称，例如“默认”“夜间”。照片右上角 ✕ 仅从当前方案移除，不会删文件，也不影响其他方案。</div>
+          <div class="set-hint">支持 JPG / PNG / WebP / BMP / GIF / AVIF，保存时会自动裁剪为 3:4 竖版并转为 JPEG；点击右上角 ✕ 会把该照片移到系统回收站，可从回收站恢复。</div>
           </section>
         </div>
 
@@ -1953,6 +1942,35 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
   </div>
 </div>
 
+<style id="face-warn-modal">
+/* ── 跑前刷脸照片缺失：醒目红色提醒弹窗 ── */
+.face-warn-mask{position:fixed!important;inset:0!important;z-index:480!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:22px;background:rgba(40,6,6,.66)!important;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.face-warn-mask[hidden]{display:none!important}
+.face-warn-box{position:relative;width:100%;max-width:368px;max-height:82vh;overflow:auto;padding:22px;border:2px solid var(--wb-red,#b3261e)!important;border-radius:14px!important;background:var(--wb-card,#fff)!important;box-shadow:0 24px 64px rgba(0,0,0,.45);color:var(--wb-text,#1d2129);font-family:var(--font-ui);text-align:left;box-sizing:border-box}
+.face-warn-box h3{margin:0 28px 12px 0;font-size:18px;font-weight:800;line-height:1.4;color:var(--wb-red,#b3261e);letter-spacing:.01em}
+.face-warn-close{position:absolute;right:10px;top:8px;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:var(--wb-text-3,#86909c);font-size:20px;line-height:1;cursor:pointer}
+.face-warn-close:hover{background:var(--wb-bg-soft,#f7f8fa);color:var(--wb-text,#1d2129)}
+.face-warn-main{margin:0 0 12px;padding:12px 14px;border-radius:10px;background:var(--wb-red-soft,#ffece8);border:1px solid var(--wb-red,#b3261e);color:var(--wb-red,#b3261e);font-size:14.5px;font-weight:800;line-height:1.75;word-break:break-word}
+.face-warn-main b{font-weight:900}
+.face-warn-sub{margin:0 0 16px;font-size:12px;line-height:1.8;color:var(--wb-text-3,#86909c)}
+.face-warn-actions{display:grid;gap:10px}
+.face-warn-actions .m-btn{width:100%!important;margin-top:0!important}
+</style>
+
+<!-- 跑前刷脸照片缺失提醒：醒目提示“没有添加照片，当前成绩可能无效” -->
+<div class="face-warn-mask" id="face-warn-mask" role="dialog" aria-modal="true" aria-labelledby="face-warn-title" hidden>
+  <div class="face-warn-box">
+    <button class="face-warn-close" id="face-warn-close" type="button" aria-label="关闭">×</button>
+    <h3 id="face-warn-title">⚠ 未添加人脸照片</h3>
+    <div class="face-warn-main" id="face-warn-main">当前跑区需要刷脸，但还没有添加人脸照片；现在开始跑步，<b>当前成绩可能无效</b>！</div>
+    <p class="face-warn-sub" id="face-warn-sub">请先到「人脸照片」添加清晰的人脸照片。确实要继续时，请自行承担本次成绩无效的风险。</p>
+    <div class="face-warn-actions">
+      <button class="m-btn" id="face-warn-go" type="button">去添加人脸照片</button>
+      <button class="m-btn danger" id="face-warn-continue" type="button">仍要继续跑步（成绩可能无效）</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
 'use strict';
@@ -1969,7 +1987,6 @@ let session=null;try{
     localStorage.setItem(LS.session,JSON.stringify(session));
   }
 }catch(e){}
-let faceActive='',faceProfiles=[];
 let schools=[];let pollTimer=null;let pollSerial=0;
 let relogged=false;
 let dtMap=null,drMap=null,mapLoading={dr:null,dt:null};
@@ -3374,7 +3391,6 @@ function applySession(){
   $('dr-area').innerHTML=$('sel-area').innerHTML;
   if(areas.length)areaChanged();
   restoreHomeMemory();
-  updateFaceHint();
   renderDailyRun();
   syncDailyRun();
   renderFaces();
@@ -3467,9 +3483,43 @@ $('sel-area').addEventListener('change',saveHomeMemory);
 $('sel-speed').addEventListener('change',saveHomeMemory);
 $('in-dist').addEventListener('input',()=>{$('in-dist').dataset.autofill='';saveHomeMemory();});
 
+/* ── 刷脸跑区未添加照片时的醒目提醒弹窗 ── */
+function openFacePhotoWarn(areaName){
+  return new Promise(resolve=>{
+    const mask=$('face-warn-mask');
+    if(!mask){resolve('continue');return;}
+    const main=$('face-warn-main');
+    if(main)main.innerHTML='当前跑区「'+esc(areaName||'所选跑区')+'」需要刷脸，但还没有添加人脸照片；现在开始跑步，<b>当前成绩可能无效</b>！';
+    const go=$('face-warn-go'),cont=$('face-warn-continue'),closeBtn=$('face-warn-close');
+    const done=result=>{
+      mask.hidden=true;
+      if(go)go.removeEventListener('click',onGo);
+      if(cont)cont.removeEventListener('click',onContinue);
+      if(closeBtn)closeBtn.removeEventListener('click',onCancel);
+      mask.removeEventListener('click',onMask);
+      document.removeEventListener('keydown',onKey);
+      resolve(result);
+    };
+    const onGo=()=>done('go');
+    const onContinue=()=>done('continue');
+    const onCancel=()=>done('cancel');
+    const onMask=ev=>{if(ev.target===mask)done('cancel');};
+    const onKey=ev=>{if(ev.key==='Escape'&&!mask.hidden)done('cancel');};
+    if(go)go.addEventListener('click',onGo);
+    if(cont)cont.addEventListener('click',onContinue);
+    if(closeBtn)closeBtn.addEventListener('click',onCancel);
+    mask.addEventListener('click',onMask);
+    document.addEventListener('keydown',onKey);
+    mask.hidden=false;
+    try{if(go)go.focus();}catch(e){}
+  });
+}
+
 $('btn-yunrun').addEventListener('click',async()=>{
   if(!session)return;
-  const btn=$('btn-yunrun'),note=$('run-note');note.className='task-note';note.textContent='提交中…';
+  const btn=$('btn-yunrun'),note=$('run-note');
+  if(btn.disabled)return;
+  note.className='task-note';note.textContent='提交中…';
   const dist=Number($('in-dist').value);
   if(!dist||dist<1||dist>5000){note.className='task-note err';note.textContent='目标距离需在 1~5000 米之间';return;}
   const area=currentHomeArea();
@@ -3477,6 +3527,27 @@ $('btn-yunrun').addEventListener('click',async()=>{
   saveHomeMemory();
   btn.disabled=true;
   try{
+    // 需要刷脸的跑区：开跑前检查是否已录入人脸照片，没有则醒目弹窗提示
+    const areaObj=(session.run_areas||[])[Number($('sel-area').value)];
+    if(areaObj&&areaObj.runFaceStatus==='Y'){
+      let faces=null;
+      try{faces=await call('face_list',{});}catch(e){faces=null;}
+      const photos=faces&&Array.isArray(faces.photos)?faces.photos.length:0;
+      if(faces&&photos<=0){
+        note.textContent='当前跑区需要刷脸，请确认是否已添加人脸照片…';
+        const choice=await openFacePhotoWarn(areaObj.raName||area);
+        if(choice==='go'){
+          note.className='task-note';note.textContent='已跳转到人脸照片：请先添加照片，再返回主页开始跑步。';
+          navGo('faces');
+          return;
+        }
+        if(choice!=='continue'){
+          note.className='task-note err';note.textContent='已取消：当前跑区需要刷脸，但还没有添加人脸照片。';
+          return;
+        }
+        note.className='task-note';note.textContent='未添加人脸照片，继续提交（当前成绩可能无效）…';
+      }
+    }
     const body={
       ...sportBody(),
       target_distance:Math.round(dist),
@@ -3961,57 +4032,34 @@ function bindSat(btn,which){
 }
 bindSat('btn-dr-sat','dr');bindSat('btn-dt-sat','dt');
 syncSatButtons();   // 开放地图没有卫星底图，先把按钮收起来
-function updateFaceHint(){
+function updateFaceHint(count){
   const h=$('face-hint');
-  const current=faceProfiles.find(p=>p.name===faceActive);
   h.className='set-hint';
-  h.textContent=faceActive?('当前方案「'+faceActive+'」，共 '+(current?current.photos.length:0)+' 张照片。'):'请先新建一个人脸方案，再向方案里添加照片。';
+  h.textContent=count>0?('当前共 '+count+' 张照片，跑步时会自动使用。'):'还没有添加人脸照片，刷脸跑区请先添加照片。';
 }
 let faceRenderSerial=0;
 async function renderFaces(){
   const box=$('fthumbs');
   const serial=++faceRenderSerial;
   let r;
-  try{r=await call('face_list',{profile:faceActive});}
+  try{r=await call('face_list',{});}
   catch(e){if(serial===faceRenderSerial)box.textContent=e.message;return;}
-  if(serial!==faceRenderSerial)return;   // 连续切方案/增删照片时只认最后一次刷新
-  faceProfiles=r.profiles||[];faceActive=r.active||'';
-  const photos=(r.photos||[]);
-  const sel=$('face-profile');
-  sel.innerHTML=faceProfiles.map(p=>`<option value="${esc(p.name)}"${p.name===faceActive?' selected':''}>${esc(p.name)}（${p.photos.length} 张）</option>`).join('')||'<option value="">暂无方案</option>';
+  if(serial!==faceRenderSerial)return;   // 连续增删照片时只认最后一次刷新
+  const photos=(r&&r.photos)||[];
   box.innerHTML=photos.map((ph,i)=>
-    `<div class="fthumb" data-n="${esc(ph.name)}"><img alt="方案照片 ${i+1}"><button class="del" data-n="${esc(ph.name)}" title="从当前方案移除">✕</button><span class="idx">${i+1}</span></div>`
-  ).join('')||'<div class="set-hint" style="grid-column:1/-1">当前方案还没有照片，请在下方添加照片。</div>';
+    `<div class="fthumb" data-n="${esc(ph.name)}"><img alt="人脸照片 ${i+1}"><button class="del" data-n="${esc(ph.name)}" title="删除这张照片">✕</button><span class="idx">${i+1}</span></div>`
+  ).join('')||'<div class="set-hint" style="grid-column:1/-1">还没有照片，请点击下方按钮添加。</div>';
   box.querySelectorAll('.fthumb').forEach(el=>{
     call('face_get',{name:el.dataset.n}).then(r=>{el.querySelector('img').src='data:image/jpeg;base64,'+r.data_base64;}).catch(()=>{});
   });
   box.querySelectorAll('.del').forEach(b=>b.addEventListener('click',async()=>{
-    if(!window.confirm('从当前方案移除这张照片？文件和其他方案中的照片会保留。'))return;
-    try{await call('face_profile_photo_remove',{profile:faceActive,name:b.dataset.n});}
+    if(!window.confirm('删除这张照片？照片会被移到系统回收站，可从回收站恢复。'))return;
+    try{await call('face_delete',{name:b.dataset.n});}
     catch(e){$('face-hint').textContent=e.message;return;}
-    await renderFaces();updateFaceHint();
+    await renderFaces();
   }));
-  updateFaceHint();
+  updateFaceHint(photos.length);
 }
-$('face-profile').addEventListener('change',async()=>{
-  try{const r=await call('face_profile_select',{name:$('face-profile').value});faceActive=r.active;await renderFaces();}catch(e){$('face-hint').textContent=e.message;}
-});
-$('btn-face-profile-add').addEventListener('click',async()=>{
-  const name=window.prompt('新方案名称（例如：默认、夜间）','方案'+(faceProfiles.length+1));
-  if(!name)return;
-  try{const r=await call('face_profile_add',{name});faceActive=r.active;await renderFaces();}catch(e){$('face-hint').textContent=e.message;}
-});
-$('btn-face-profile-rename').addEventListener('click',async()=>{
-  if(!faceActive)return;
-  const name=window.prompt('修改方案名称',faceActive);
-  if(!name||name===faceActive)return;
-  try{const r=await call('face_profile_rename',{old:faceActive,new:name});faceActive=r.active;await renderFaces();}catch(e){$('face-hint').textContent=e.message;}
-});
-$('btn-face-profile-delete').addEventListener('click',async()=>{
-  if(!faceActive)return;
-  if(!window.confirm('删除方案「'+faceActive+'」？只删除方案，不删除照片文件。'))return;
-  try{const r=await call('face_profile_delete',{name:faceActive});faceActive=r.active;await renderFaces();}catch(e){$('face-hint').textContent=e.message;}
-});
 
 function updateTopbarAccount(){
   const nameEl=$('top-account-name'),subEl=$('top-account-sub'),av=$('top-avatar');
@@ -4030,7 +4078,7 @@ function updateTopbarAccount(){
 async function migrateFaces(){
   let old=[];try{old=JSON.parse(localStorage.getItem('fxxkyunyundong_face_photos')||'[]')||[];}catch(e){}
   if(!old.length)return;
-  for(const b64 of old){try{await call('face_add',{data_base64:b64,profile:faceActive});}catch(e){}}
+  for(const b64 of old){try{await call('face_add',{data_base64:b64});}catch(e){}}
   localStorage.removeItem('fxxkyunyundong_face_photos');localStorage.removeItem('fxxkyunyundong_face_idx');
 }
 $('btn-add-face').addEventListener('click',()=>$('in-faces').click());
@@ -4041,7 +4089,7 @@ $('in-faces').addEventListener('change',async e=>{
   const errs=[],warns=[];
   for(const f of files){
     try{
-      const r=await call('face_add',{data_base64:await compressImage(f),profile:faceActive});
+      const r=await call('face_add',{data_base64:await compressImage(f)});
       if(r&&r.warning)warns.push(r.warning);
     }catch(err){errs.push(err.message);}
   }
@@ -4050,31 +4098,39 @@ $('in-faces').addEventListener('change',async e=>{
   if(errs.length){h.className='set-hint err';h.textContent='未通过质检（'+errs.length+' 张）：'+errs.join('；');return;}
   if(warns.length){h.className='set-hint warn';h.textContent='已保存，但'+warns[0]+'（真机会再压一次，不影响提交）。';return;}
   if(!need){h.className='set-hint warn';h.textContent='提示：当前账号跑区均不需要刷脸，照片仍会保存并在需要时携带。';}
-  else{h.className='set-hint';h.textContent='已保存 '+(files.length-errs.length)+' 张照片到「'+faceActive+'」。';}
+  else{h.className='set-hint';h.textContent='已保存 '+(files.length-errs.length)+' 张照片。';}
 });
 function compressImage(file){
   return new Promise((res,rej)=>{
     const img=new Image();
+    const url=URL.createObjectURL(file);
+    const done=()=>{try{URL.revokeObjectURL(url);}catch(e){}};
     img.onload=()=>{
-      const iw=img.width,ih=img.height;
-      let cw=iw,ch=iw*4/3;
-      if(ch>ih){ch=ih;cw=ih*3/4;}
-      const sx=(iw-cw)/2,sy=(ih-ch)/2;
-      const sc=Math.min(1,720/Math.max(cw,ch));
-      const c=document.createElement('canvas');
-      c.width=Math.round(cw*sc);c.height=Math.round(ch*sc);
-      c.getContext('2d').drawImage(img,sx,sy,cw,ch,0,0,c.width,c.height);
-      const b64=q=>c.toDataURL('image/jpeg',q).split(',')[1];
-      const kb=s=>s.length*0.75/1024;
-      let out=b64(0.95);
-      for(const q of [0.9,0.85,0.8,0.75,0.7,0.6,0.5]){
-        if(kb(out)>150)out=b64(q);
-        else break;
-      }
-      res(out);
+      try{
+        const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
+        if(!iw||!ih){done();rej(Error('图片尺寸异常，请换一张照片'));return;}
+        let cw=iw,ch=iw*4/3;
+        if(ch>ih){ch=ih;cw=ih*3/4;}
+        const sx=(iw-cw)/2,sy=(ih-ch)/2;
+        const sc=Math.min(1,720/Math.max(cw,ch));
+        const c=document.createElement('canvas');
+        c.width=Math.round(cw*sc);c.height=Math.round(ch*sc);
+        const ctx=c.getContext('2d');
+        // 统一铺白底再画图：透明 PNG/WebP 转 JPEG 时不会变成黑底
+        ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+        ctx.drawImage(img,sx,sy,cw,ch,0,0,c.width,c.height);
+        const b64=q=>c.toDataURL('image/jpeg',q).split(',')[1];
+        const kb=s=>s.length*0.75/1024;
+        let out=b64(0.95);
+        for(const q of [0.9,0.85,0.8,0.75,0.7,0.6,0.5]){
+          if(kb(out)>150)out=b64(q);
+          else break;
+        }
+        done();res(out);
+      }catch(e){done();rej(Error('图片处理失败：'+((e&&e.message)||e)));}
     };
-    img.onerror=()=>rej(Error('图片读取失败'));
-    img.src=URL.createObjectURL(file);
+    img.onerror=()=>{done();rej(Error('无法读取这张图片，请改用 JPG、PNG、WebP、BMP、GIF 或 AVIF 格式（HEIC 请先转为 JPG）'));};
+    img.src=url;
   });
 }
 
@@ -4403,7 +4459,7 @@ function fillSettings(){
   $('set-amap-key').value=cfg.amap_key||'';
   $('set-amap-sec').value=cfg.amap_security||'';
   renderMapProvider();
-  renderFaces();updateFaceHint();fillVersion();applyTheme();loadRunOptions(true);
+  renderFaces();fillVersion();applyTheme();loadRunOptions(true);
   if(session)$('set-account').innerHTML=`<b>${esc(session.realName||session.user)}</b>（${esc(session.user)}）<br>`
     +`学校编码 ${esc(session.school_code)} · 跑区 ${(session.run_areas||[]).length} 个<br>`
     +`设备 ${esc(session.device_name||'—')} · ID ${esc(String(session.uuid||'').slice(0,10))}…`;

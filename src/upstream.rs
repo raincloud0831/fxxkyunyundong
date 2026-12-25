@@ -38,14 +38,13 @@ const FACE_REQUEST_MAX: usize = 3;
 const FACE_RETRY_WAIT_S: f64 = 2.0;
 const CONNECT_TIMEOUT_S: u64 = 10;
 const READ_TIMEOUT_S: u64 = 30;
-const WRITE_PATHS: [&str; 7] = [
+const WRITE_PATHS: [&str; 6] = [
     "/run/start",
     "/run/splitPointCheating",
     "/run/isStandard",
     "/run/finish",
     "/run/appFace/runFaceInfo",
     "/run/appFace/runFaceInfoComparison",
-    "/run/getRlStatus",
 ];
 
 fn version_cell() -> &'static Mutex<String> {
@@ -820,18 +819,27 @@ pub fn start_face_run(
     token: &str,
     ra_run_area: &str,
     device_name: &str,
-) -> Option<String> {
+) -> Result<String, String> {
     let url = endpoint(school_url, "/run/getRlStatus");
-    let parameter = serde_json::to_vec(&json!({"raRunArea": ra_run_area})).ok()?;
-    let content = creat_request(&url, &parameter, uuid, device_name, token)?;
-    if content.get("code").and_then(|c| c.as_i64()) != Some(200) {
-        return None;
+    let parameter = serde_json::to_vec(&json!({"raRunArea": ra_run_area}))
+        .map_err(|e| format!("getRlStatus 请求构造失败：{}", e))?;
+    let content = creat_request(&url, &parameter, uuid, device_name, token)
+        .ok_or_else(|| "getRlStatus 请求失败（网络异常或服务端返回错误）".to_string())?;
+    let code = content.get("code").and_then(|c| c.as_i64());
+    if code != Some(200) {
+        return Err(format!(
+            "getRlStatus 返回异常 code={} msg={}",
+            code.map(|c| c.to_string())
+                .unwrap_or_else(|| "None".to_string()),
+            val_str(content.get("msg"))
+        ));
     }
     content
         .get("data")
         .and_then(|d| d.get("runFaceStudentStatus"))
         .and_then(|s| s.as_str())
         .map(|s| s.to_string())
+        .ok_or_else(|| "getRlStatus 未返回 runFaceStudentStatus".to_string())
 }
 
 pub fn face_run_add_face(
@@ -1094,6 +1102,38 @@ pub fn build_finish_from_batches(
         }
     }
     payload
+}
+
+/// 刷脸比对单次响应的判定结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FaceCompareVerdict {
+    /// 服务端返回 data.status = "Y"，本次抽查通过
+    Passed,
+    /// 服务端明确判定不通过（data.status = "N"，或 code=200 但状态不是 "Y"）
+    Failed,
+    /// 接口异常/网络失败且没有明确结论，可按窗口补发
+    Retryable,
+}
+
+/// 判定一次人脸比对响应：
+/// - `data.status == "Y"`：通过
+/// - `data.status == "N"`：服务器已明确判定不合格，绝不补发
+/// - `code == 200` 但状态不是 `"Y"`：同样按不合格处理（与上游约定一致）
+/// - 其余情况（无响应、非 200 且无明确状态）：只算接口异常，可补发
+fn face_compare_verdict(res: &Value) -> FaceCompareVerdict {
+    let code = res.get("code").and_then(|v| v.as_i64());
+    let status = res
+        .get("data")
+        .filter(|d| d.is_object())
+        .and_then(|d| d.get("status"))
+        .and_then(|s| s.as_str());
+    if status == Some("Y") {
+        FaceCompareVerdict::Passed
+    } else if status == Some("N") || code == Some(200) {
+        FaceCompareVerdict::Failed
+    } else {
+        FaceCompareVerdict::Retryable
+    }
 }
 
 /// 抽查点刷脸停留秒数：识别窗口内取一小段随机停留。
@@ -1411,12 +1451,12 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
         if paths.is_empty() {
             if !raw.is_empty() {
                 return Err(AppError::new(format!(
-                    "该任务需要刷脸(runFaceStatus=Y)，但 {} 张人脸照片文件都不存在",
+                    "当前跑区需要刷脸，但已选的人脸照片文件不存在（共 {} 张），请到「人脸照片」重新添加照片后再开始跑步",
                     raw.len()
                 )));
             }
             return Err(AppError::new(
-                "该任务需要刷脸(runFaceStatus=Y),必须提供 face_base64(人脸照片Base64)",
+                "当前跑区需要刷脸，但还没有添加可用的人脸照片，请先到「人脸照片」添加照片后再开始跑步（成绩可能无效）",
             ));
         }
         let pick_face = |paths: &[String]| -> AppResult<(String, String)> {
@@ -1448,14 +1488,18 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
             &params.token,
             &ra_run_area,
             &params.device_name,
-        );
+        )
+        .map_err(|e| {
+            log_error!("[yun_run] [人脸] getRlStatus({}) 失败：{}", ra_run_area, e);
+            AppError::new(format!("刷脸跑前校验失败，已中止本次跑步（{}）", e))
+        })?;
         log_info!(
             "[yun_run] [人脸] getRlStatus({}) -> {}",
             ra_run_area,
-            status.as_deref().unwrap_or("None")
+            status
         );
-        match status.as_deref() {
-            Some("N") | Some("N0") => {
+        match status.as_str() {
+            "N" | "N0" => {
                 let add_res = face_run_add_face(
                     &params.school_url,
                     &params.uuid,
@@ -1463,16 +1507,42 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
                     &b64,
                     &params.device_name,
                 );
+                let add_code = add_res.get("code").and_then(|v| v.as_i64());
+                let add_msg = val_str(add_res.get("msg"));
                 log_info!(
                     "[yun_run] [人脸] 录入照片 -> code={} msg={}",
-                    val_str(add_res.get("code")),
-                    val_str(add_res.get("msg"))
+                    add_code
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "None".to_string()),
+                    add_msg
                 );
+                if add_code != Some(200) {
+                    return Err(AppError::new(format!(
+                        "刷脸照片录入失败（code={} msg={}），已中止本次跑步",
+                        add_code
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "无响应".to_string()),
+                        if add_msg.is_empty() {
+                            "无".to_string()
+                        } else {
+                            add_msg
+                        }
+                    )));
+                }
             }
-            Some("N1") => {
+            "N1" => {
                 return Err(AppError::new("身份认证审核中,无法进行跑步"));
             }
-            _ => {}
+            "Y" => {}
+            "" => {
+                log_warn!("[yun_run] [人脸] getRlStatus 未返回有效刷脸状态，按继续处理");
+            }
+            other => {
+                log_warn!(
+                    "[yun_run] [人脸] getRlStatus 返回未知状态 {}，按继续处理",
+                    other
+                );
+            }
         }
         face_data = Some(b64);
     } else if !params.face_image_paths.is_empty() {
@@ -1655,6 +1725,28 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
             .cloned()
             .unwrap_or_default();
         if points.is_empty() {
+            log_warn!(
+                "[yun_run] 批{}/{} 没有轨迹点（cardPointList 为空），跳过本批上报",
+                i,
+                total
+            );
+            // 空批次也要保留本批时长与进度通知；若它是末批，必须在这里正常收尾，
+            // 不能直接 continue 导致循环结束后返回 Null 把已有上报结果丢掉。
+            sleep_s(if params.fast { 0.05 } else { batch_seconds as f64 });
+            let mileage_m = last_reported_pt
+                .as_ref()
+                .map(|p| num_of(p.get("runMileage"), 0.0))
+                .unwrap_or(0.0);
+            notify_closure("batch", mileage_m, json!({"batch": i, "total": total}));
+            if i == total {
+                if reported.is_empty() {
+                    return Err(AppError::new(
+                        "轨迹生成结果没有任何可上报的里程点，本次跑步未提交",
+                    ));
+                }
+                ctx.checks_done = checks_done;
+                return finalize_run(&ctx, &reported, None, &mut notify_closure);
+            }
             continue;
         }
         let last_pt = points.last().unwrap().clone();
@@ -1788,46 +1880,54 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
                     res.get("msg").and_then(|v| v.as_str()).unwrap_or(""),
                     now_ts.elapsed().as_secs_f64()
                 );
-                if status.as_deref() == Some("Y") || code == Some(200) || attempt == FACE_REQUEST_MAX {
-                    if code != Some(200) {
-                        let raw_txt = serde_json::to_string(&res).unwrap_or_default();
-                        log_warn!(
-                            "[yun_run] [人脸] 第{}次比对接口异常(抽查点{:.2}km 共{}发)，继续跑完 完整响应={}",
-                            checks_done + 1,
-                            target_km,
-                            attempt,
-                            raw_txt.chars().take(800).collect::<String>()
-                        );
-                    } else if status.as_deref() != Some("Y") {
+                match face_compare_verdict(&res) {
+                    FaceCompareVerdict::Passed => break,
+                    FaceCompareVerdict::Failed => {
+                        // 服务器已明确判定不合格：立即停止补发并终止后续批次/上报，
+                        // 走下方失败收尾（带失败原因 finish，避免继续制造里程）
                         failed_check = Some(format!(
                             "人脸识别对比失败(抽查点 {}km)",
                             target_km
                         ));
+                        log_warn!(
+                            "[yun_run] [人脸] 服务器判定比对不合格(抽查点{:.2}km)，立即终止跑步 完整响应={}",
+                            target_km,
+                            serde_json::to_string(&res).unwrap_or_default()
+                        );
+                        break;
                     }
-                    break;
+                    FaceCompareVerdict::Retryable => {
+                        if attempt == FACE_REQUEST_MAX {
+                            let raw_txt = serde_json::to_string(&res).unwrap_or_default();
+                            log_warn!(
+                                "[yun_run] [人脸] 第{}次比对接口异常(抽查点{:.2}km 共{}发)，不判定为刷脸不合格，继续跑完 完整响应={}",
+                                checks_done + 1,
+                                target_km,
+                                attempt,
+                                raw_txt.chars().take(800).collect::<String>()
+                            );
+                            break;
+                        }
+                        let window = match &face_time {
+                            Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                            Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+                            _ => 0.0,
+                        };
+                        if window > 0.0
+                            && due_ts.elapsed().as_secs_f64() + FACE_RETRY_WAIT_S >= window
+                        {
+                            log_warn!(
+                                "[yun_run] [人脸] 比对连续异常且识别窗口 {}s 将用尽，停止补发（继续跑完）",
+                                window
+                            );
+                            break;
+                        }
+                        sleep_s(FACE_RETRY_WAIT_S);
+                    }
                 }
-                let window = match &face_time {
-                    Value::Number(n) => n.as_f64().unwrap_or(0.0),
-                    Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
-                    _ => 0.0,
-                };
-                if window > 0.0
-                    && due_ts.elapsed().as_secs_f64() + FACE_RETRY_WAIT_S >= window
-                {
-                    log_warn!(
-                        "[yun_run] [人脸] 比对连续异常且识别窗口 {}s 将用尽，停止补发",
-                        window
-                    );
-                    break;
-                }
-                sleep_s(FACE_RETRY_WAIT_S);
             }
             if let Some(reason) = failed_check {
-                log_warn!(
-                    "[yun_run] {} 完整响应={}",
-                    reason,
-                    serde_json::to_string(&reason).unwrap_or_default()
-                );
+                log_warn!("[yun_run] {} —— 已立即终止后续里程上报", reason);
                 if reported.is_empty() {
                     return Err(AppError::new(format!(
                         "{}，且服务端还没有任何已上报里程",
@@ -1862,7 +1962,15 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
             return finalize_run(&ctx, &reported, None, &mut notify_closure);
         }
     }
-    Ok(Value::Null)
+    // 兜底：正常批次的末批已在循环内收尾；若轨迹列表为空/所有批次都没有轨迹点，
+    // 绝不能返回 Null 让上层误判，必须给出明确错误或带已上报数据 finish。
+    if reported.is_empty() {
+        return Err(AppError::new(
+            "轨迹生成结果没有任何可上报的里程点，本次跑步未提交",
+        ));
+    }
+    ctx.checks_done = checks_done;
+    finalize_run(&ctx, &reported, None, &mut notify_closure)
 }
 
 /// 供调试/日志：打印一次载荷摘要。
@@ -1876,4 +1984,47 @@ pub fn summarize_payload(payload: &Value) -> String {
             .unwrap_or(0),
         val_str(payload.get("mileage"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_compare_verdict_stops_on_server_rejection() {
+        // 明确通过
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 200, "data": {"status": "Y"}})),
+            FaceCompareVerdict::Passed
+        );
+        // 明确不通过：绝不补发
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 200, "data": {"status": "N"}})),
+            FaceCompareVerdict::Failed
+        );
+        // code 非 200 但服务端已给出 status=N，同样按明确不通过立即终止
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 500, "data": {"status": "N"}})),
+            FaceCompareVerdict::Failed
+        );
+        // code=200 但没有 status=Y（缺字段/其他值）按不通过处理
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 200, "data": null})),
+            FaceCompareVerdict::Failed
+        );
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 200, "data": {"status": "X"}})),
+            FaceCompareVerdict::Failed
+        );
+        // 接口异常（网络失败/无明确结论）：允许补发，不误判为刷脸不合格
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 500, "data": null})),
+            FaceCompareVerdict::Retryable
+        );
+        assert_eq!(
+            face_compare_verdict(&json!({"code": 500, "data": {"status": ""}})),
+            FaceCompareVerdict::Retryable
+        );
+        assert_eq!(face_compare_verdict(&Value::Null), FaceCompareVerdict::Retryable);
+    }
 }
