@@ -8,7 +8,7 @@ body:
       value: |
         提交前请先确认：
 
-        1. 使用的是**最新发行版**（[Releases](https://github.com/raincloud0831/fxxkyunyundong/releases)，当前版本 v3.1.0）；
+        1. 使用的是**最新发行版**（[Releases](https://github.com/raincloud0831/fxxkyunyundong/releases)，当前版本 v3.2.0）；
         2. 已阅读 [README](https://github.com/raincloud0831/fxxkyunyundong#readme) 中的使用说明；
         3. 问题不是校园网/平台维护或账号本身导致（可先换网络或重新登录验证）。
 
@@ -19,7 +19,7 @@ body:
     attributes:
       label: 版本号
       description: 窗口标题 `fxxkyunyundong · X.Y`，或 Release 标签 / 文件名中的版本
-      placeholder: "例如 v3.1.0"
+      placeholder: "例如 v3.2.0"
     validations:
       required: true
 

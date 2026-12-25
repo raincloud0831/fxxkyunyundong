@@ -42,7 +42,7 @@ body:
     attributes:
       label: 版本号
       description: 窗口标题 `fxxkyunyundong · X.Y` 或 Release 标签
-      placeholder: "例如 v3.1.0"
+      placeholder: "例如 v3.2.0"
     validations:
       required: true
 

@@ -2,7 +2,7 @@ blank_issues_enabled: false
 contact_links:
   - name: 📦 下载最新发行版
     url: https://github.com/raincloud0831/fxxkyunyundong/releases
-    about: 当前版本 v3.1.0；旧版本的已知问题可能已经修复，请先确认使用最新版
+    about: 当前版本 v3.2.0；旧版本的已知问题可能已经修复，请先确认使用最新版
   - name: 📖 使用说明与激活说明
     url: https://github.com/raincloud0831/fxxkyunyundong#readme
     about: 启动方式、激活步骤（QQ 群 1138978447）、轨迹绘制、人脸方案与数据/日志位置都在 README
