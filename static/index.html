@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>fxxkyunyundong · 3.2.0</title>
+  <title>fxxkyunyundong · 3.2.1</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23111111'/><text x='50' y='72' text-anchor='middle' font-size='64' font-family='Arial' fill='%23ffffff'>F</text></svg>">
   <style>
 :root{
@@ -866,7 +866,11 @@ button{cursor:pointer}
 .view::-webkit-scrollbar{display:block;width:8px}
 .view::-webkit-scrollbar-thumb{background:var(--wb-border-strong);border-radius:99px}
 .view.on{display:block}
-.view > *{max-width:1180px;margin-left:auto;margin-right:auto}
+/* 宽屏/全屏下内容列统一居中：直接子元素自身的 margin 简写（.app-card / .page-head / .greet / .dt-* 等）
+   不能覆盖左右 auto，否则同一页面会出现部分控件居中、部分靠左的错位（登录卡片固定宽度，单独排除） */
+.view:not(#view-login) > *:not(.point-menu){max-width:1180px;margin-left:auto!important;margin-right:auto!important}
+/* 按钮默认 inline-flex，宽度 100% 时 auto 边距无效会贴左；作为视图直接子元素时改为块级 flex 才能居中 */
+.view:not(#view-login) > .m-btn{display:flex}
 .page-head,.greet{width:100%;display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:0 0 18px!important;margin:0 0 18px!important;border-bottom:1px solid var(--wb-border)!important}
 .page-head h2{font-size:22px;font-weight:600;line-height:1.3;margin:0;color:var(--wb-text);letter-spacing:-.01em}
 .page-head p{font-size:13px;line-height:1.5;margin:4px 0 0;color:var(--wb-text-3)}
@@ -1257,6 +1261,7 @@ body.dark .conn-dot:not(.on){background:var(--wb-orange)!important}
 .run-column > *{max-width:none!important;margin-bottom:0!important}
 .run-tips{margin-bottom:0!important}
 .run-tips .home-lead{margin-bottom:0}
+.run-tips-inner .home-lead b{color:var(--wb-text-2);font-weight:600}
 @media (max-width:1180px){
   .run-columns,.settings-grid{grid-template-columns:minmax(0,1fr)}
   .settings-grid .span-2{grid-column:auto}
@@ -1413,7 +1418,7 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
         </button>
         <div class="brand">
           <span class="brand-mark">F</span>
-          <span class="brand-copy"><b>fxxkyunyundong</b><small>云运动工作台 · v3.2.0</small></span>
+          <span class="brand-copy"><b>fxxkyunyundong</b><small>云运动工作台 · v3.2.1</small></span>
         </div>
         <div class="topbar-right">
           <span class="top-chip" title="本地服务连接状态"><i class="conn-dot" id="conn-dot"></i><span id="conn-text">检测中</span></span>
@@ -1455,7 +1460,7 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
         </div>
         <div class="sidebar-foot">
           <strong>fxxkyunyundong</strong>
-          <span>v3.2.0 · 数据仅保存在本机</span>
+          <span>v3.2.1 · 数据仅保存在本机</span>
         </div>
       </aside>
       <div id="sidebar-backdrop" aria-hidden="true"></div>
@@ -1573,7 +1578,7 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
               <button class="m-btn sm gold" hidden="" id="btn-track-draw" style="width:100%;margin-bottom:12px">去绘制轨迹</button>
               <div class="run-tips-inner">
                 <div class="card-title">运行方式</div>
-                <p class="home-lead">快速与慢速任务都会在后台执行并可查看进度。提交前请确认跑区、轨迹和距离。</p>
+                <p class="home-lead"><b>快速</b>：所有批次在开跑后 1~2 秒内一次发完，记录里的总时长不变，适合调试。<br/><b>慢速</b>：按真实跑步节奏，每约 10 秒把刚跑过的点作为一个小包上传，刷脸抽查也等到真实跑到对应公里才触发，全程耗时≈记录时长。两种模式都在后台执行，进度可在首页查看。</p>
               </div>
               </div>
             </div>
@@ -1762,7 +1767,7 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
           <button class="m-btn danger" id="btn-logout">退出当前账号并清除本机凭据</button>
           </section>
           <section class="app-card page-card" id="acc-about"><h3 class="card-title">关于</h3>
-          <div class="ab-top"><b>fxxkyunyundong</b><span class="pill gold">v3.2.0</span></div>
+          <div class="ab-top"><b>fxxkyunyundong</b><span class="pill gold">v3.2.1</span></div>
           <p class="ab-desc">校园跑步 App「云运动」的第三方桌面客户端，仅供学习交流与技术研究。账号、轨迹、照片等数据只存本机。</p>
           <button class="ab-url" id="btn-repo" type="button">github.com/raincloud0831/fxxkyunyundong</button>
           <div class="action-row" style="margin-top:10px">
@@ -1914,7 +1919,7 @@ button,input,select,textarea,option,.dd-btn,.dd-btn span,.dd-item,.m-btn,.mchip,
                   <div class="ag-auto-item"><span>姓名</span><b>登录后自动获取</b></div>
                   <div class="ag-auto-item"><span>学号</span><b>登录后自动获取</b></div>
                   <div class="ag-auto-item"><span>学校</span><b>登录后自动获取</b></div>
-                  <div class="ag-auto-item"><span>班级 / 专业</span><b>登录后自动获取</b></div>
+                  <div class="ag-auto-item"><span>专业 / 班级</span><b>登录后自动获取</b></div>
                 </div>
                 <p class="ag-auto-note">原登录页、账号校验与会话恢复保持原样，无需在激活页填写个人信息。</p>
               </section>

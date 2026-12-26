@@ -36,6 +36,10 @@ const PUBLIC_KEY_B64: &str =
 pub const SCHOOL_LIST_URL: &str = "https://sports.aiyyd.com:9011/api/app/lisshtcool";
 const FACE_REQUEST_MAX: usize = 3;
 const FACE_RETRY_WAIT_S: f64 = 2.0;
+/// 慢速模式流式上报：一个小包最多覆盖的轨迹时长（秒）。
+/// 真机 App 不会每两分钟才整批上传一次，而是边跑边按秒级节奏上传；
+/// 这里把每批 61 个点再按该时长切片，到点才发，抽查刷脸也按真实时间触发。
+const SLOW_STREAM_SLICE_SECONDS: i64 = 10;
 const CONNECT_TIMEOUT_S: u64 = 10;
 const READ_TIMEOUT_S: u64 = 30;
 const WRITE_PATHS: [&str; 6] = [
@@ -1317,6 +1321,154 @@ fn finalize_run(
     }))
 }
 
+/// 慢速流式上报：计算 [cursor..] 这一片的终点下标（含），
+/// 片内跨度不超过 `SLOW_STREAM_SLICE_SECONDS` 秒，至少包含 cursor 本身。
+fn slow_slice_end(points: &[Value], cursor: usize) -> usize {
+    let slice_start_t = int_of(points[cursor].get("runTime"), 0);
+    let mut end = cursor;
+    while end + 1 < points.len() {
+        let next_t = int_of(points[end + 1].get("runTime"), 0);
+        if next_t - slice_start_t > SLOW_STREAM_SLICE_SECONDS {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// 执行一次抽查点刷脸：停留拍照时长 -> 取片 -> 比对（异常最多补发 3 次）。
+/// 返回 `Some(原因)` 表示服务端明确判定不合格，调用方应立即终止后续上报；
+/// 返回 `None` 表示通过或接口异常但未明确判不合格，继续跑完全程。
+#[allow(clippy::too_many_arguments)]
+fn perform_face_check(
+    params: &YunRunParams,
+    ctx: &RunCtx<'_>,
+    batch_no: usize,
+    target_km: f64,
+    offset_s: i64,
+    hit_idx: usize,
+    hit_mileage_m: f64,
+    face_time: &Value,
+    checks_done: usize,
+    capture_s: f64,
+    last_check_ts: &mut Option<Instant>,
+) -> AppResult<Option<String>> {
+    let due_ts = Instant::now();
+    sleep_s(capture_s);
+    let face_b64 = {
+        let raw: Vec<String> = params
+            .face_image_paths
+            .iter()
+            .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_file())
+            .cloned()
+            .collect();
+        let account_key = format!("{}:{}", params.school_code, params.user);
+        let (chosen, used, total_n) =
+            crate::faces::pick_face(&raw, &account_key).map_err(AppError::new)?;
+        log_info!(
+            "[yun_run] [人脸] 本次取 {}（本机共 {} 张，本轮已用 {} 张）",
+            std::path::Path::new(&chosen)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&chosen),
+            total_n,
+            used
+        );
+        file_to_base64(&chosen)?
+    };
+    let face_fp = md5_hex(&face_b64);
+    let now_ts = Instant::now();
+    let since_last = last_check_ts
+        .map(|t| now_ts.duration_since(t).as_secs_f64())
+        .unwrap_or(0.0);
+    log_info!(
+        "[yun_run] [人脸] 越过抽查点{:.2}km(批{}第{}s处 已补报至批内第{}点{:.1}m 窗口{}s 停留{:.1}s) -> 第{}次比对(指纹={} 距上次{:.1}s)",
+        target_km,
+        batch_no,
+        offset_s,
+        hit_idx + 1,
+        hit_mileage_m,
+        face_time,
+        capture_s,
+        checks_done + 1,
+        &face_fp[..face_fp.len().min(8)],
+        since_last
+    );
+    *last_check_ts = Some(now_ts);
+    let mut failed_check: Option<String> = None;
+    for attempt in 1..=FACE_REQUEST_MAX {
+        let req_t0 = Instant::now();
+        let res = face_run_compare_face(
+            &params.school_url,
+            &params.uuid,
+            &params.token,
+            &face_b64,
+            &ctx.record_id,
+            &params.device_name,
+        );
+        let code = res.get("code").and_then(|v| v.as_i64());
+        let data_out = res.get("data");
+        let status = data_out
+            .filter(|d| d.is_object())
+            .and_then(|d| d.get("status"))
+            .and_then(|s| s.as_str())
+            .map(|s| s.to_string());
+        log_info!(
+            "[yun_run] [人脸] 第{}次比对(第{}/{}发)返回 -> status={} code={} msg={} 本次请求{:.1}s",
+            checks_done + 1,
+            attempt,
+            FACE_REQUEST_MAX,
+            status.as_deref().unwrap_or("None"),
+            code.map(|c| c.to_string()).unwrap_or_else(|| "None".into()),
+            res.get("msg").and_then(|v| v.as_str()).unwrap_or(""),
+            req_t0.elapsed().as_secs_f64()
+        );
+        match face_compare_verdict(&res) {
+            FaceCompareVerdict::Passed => break,
+            FaceCompareVerdict::Failed => {
+                // 服务器已明确判定不合格：立即停止补发并终止后续批次/上报，
+                // 走失败收尾（带失败原因 finish，避免继续制造里程）
+                failed_check = Some(format!("人脸识别对比失败(抽查点 {}km)", target_km));
+                log_warn!(
+                    "[yun_run] [人脸] 服务器判定比对不合格(抽查点{:.2}km)，立即终止跑步 完整响应={}",
+                    target_km,
+                    serde_json::to_string(&res).unwrap_or_default()
+                );
+                break;
+            }
+            FaceCompareVerdict::Retryable => {
+                if attempt == FACE_REQUEST_MAX {
+                    let raw_txt = serde_json::to_string(&res).unwrap_or_default();
+                    log_warn!(
+                        "[yun_run] [人脸] 第{}次比对接口异常(抽查点{:.2}km 共{}发)，不判定为刷脸不合格，继续跑完 完整响应={}",
+                        checks_done + 1,
+                        target_km,
+                        attempt,
+                        raw_txt.chars().take(800).collect::<String>()
+                    );
+                    break;
+                }
+                let window = match face_time {
+                    Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                    Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                if window > 0.0
+                    && due_ts.elapsed().as_secs_f64() + FACE_RETRY_WAIT_S >= window
+                {
+                    log_warn!(
+                        "[yun_run] [人脸] 比对连续异常且识别窗口 {}s 将用尽，停止补发（继续跑完）",
+                        window
+                    );
+                    break;
+                }
+                sleep_s(FACE_RETRY_WAIT_S);
+            }
+        }
+    }
+    Ok(failed_check)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn report_through(
     p: &YunRunParams,
@@ -1354,7 +1506,8 @@ fn report_through(
     *last_reported_pt = Some(points[end_idx].clone());
 }
 
-/// 执行一次完整跑步（同步阻塞，快速模式 0.05s/批，慢速按真实秒数等待）。
+/// 执行一次完整跑步（同步阻塞）：快速模式 0.05s/批一次发完；
+/// 慢速模式按真实跑步节奏逐片流式上报（每片最多 `SLOW_STREAM_SLICE_SECONDS` 秒）。
 pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> AppResult<Value> {
     let t0 = Instant::now();
     log_info!(
@@ -1682,7 +1835,7 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
         if params.fast {
             "固定0.05s+抽查停留(快速)"
         } else {
-            "该批真实秒数(慢速)"
+            "按真实时间每约10s流式分片(慢速)"
         }
     );
 
@@ -1766,12 +1919,13 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
         let cum_mileage_m = num_of(last_pt.get("runMileage"), 0.0);
         sent_upto = 0;
 
+        // 本批各点 runTime 的基准：上一批最后已上报点的时间（首批为 0）。
+        let base_t = last_reported_pt
+            .as_ref()
+            .map(|p| int_of(p.get("runTime"), 0))
+            .unwrap_or(0);
         let mut due_checks: Vec<(f64, i64, usize)> = Vec::new();
         if face_data.is_some() {
-            let base_t = last_reported_pt
-                .as_ref()
-                .map(|p| int_of(p.get("runTime"), 0))
-                .unwrap_or(0);
             while check_idx < pending_checks.len() {
                 let target_km = pending_checks[check_idx];
                 let hit = points.iter().position(|p| {
@@ -1806,169 +1960,180 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
             t0.elapsed().as_secs_f64()
         );
 
-        let mut waited_s = 0.0_f64;
-        for (target_km, offset_s, hit_idx) in due_checks {
-            let gap_s = (offset_s as f64 - waited_s).max(0.0);
-            if !params.fast {
-                sleep_s(gap_s);
+        if params.fast {
+            // 快速：不等真实秒数，抽查点也只保留拍照停留；本批全部点 0.05s 内发完。
+            for (target_km, offset_s, hit_idx) in due_checks {
+                report_through(
+                    params,
+                    y_point,
+                    hit_idx,
+                    &mut sent_upto,
+                    &mut last_reported_pt,
+                    &mut reported,
+                );
+                let capture_s = face_capture_seconds(&face_time);
+                let hit_mileage_m = num_of(points[hit_idx].get("runMileage"), 0.0);
+                let failed = perform_face_check(
+                    params,
+                    &ctx,
+                    i,
+                    target_km,
+                    offset_s,
+                    hit_idx,
+                    hit_mileage_m,
+                    &face_time,
+                    checks_done,
+                    capture_s,
+                    &mut last_check_ts,
+                )?;
+                if let Some(reason) = failed {
+                    log_warn!("[yun_run] {} —— 已立即终止后续里程上报", reason);
+                    if reported.is_empty() {
+                        return Err(AppError::new(format!(
+                            "{}，且服务端还没有任何已上报里程",
+                            reason
+                        )));
+                    }
+                    ctx.checks_done = checks_done;
+                    return finalize_run(&ctx, &reported, Some(&reason), &mut notify_closure);
+                }
+                checks_done += 1;
             }
+            sleep_s(0.05);
             report_through(
                 params,
                 y_point,
-                hit_idx,
+                points.len() - 1,
                 &mut sent_upto,
                 &mut last_reported_pt,
                 &mut reported,
             );
-            let due_ts = Instant::now();
-            let capture_s = face_capture_seconds(&face_time);
-            sleep_s(capture_s);
-            if !params.fast {
-                waited_s += gap_s + capture_s;
-            }
-            let face_b64 = {
-                let raw: Vec<String> = params
-                    .face_image_paths
-                    .iter()
-                    .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_file())
-                    .cloned()
-                    .collect();
-                let account_key = format!("{}:{}", params.school_code, params.user);
-                let (chosen, used, total_n) =
-                    crate::faces::pick_face(&raw, &account_key).map_err(AppError::new)?;
-                log_info!(
-                    "[yun_run] [人脸] 本次取 {}（本机共 {} 张，本轮已用 {} 张）",
-                    std::path::Path::new(&chosen)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or(&chosen),
-                    total_n,
-                    used
-                );
-                file_to_base64(&chosen)?
-            };
-            let face_fp = md5_hex(&face_b64);
-            let now_ts = Instant::now();
-            let since_last = last_check_ts
-                .map(|t| now_ts.duration_since(t).as_secs_f64())
-                .unwrap_or(0.0);
-            log_info!(
-                "[yun_run] [人脸] 越过抽查点{:.2}km(批{}第{}s处 已补报至批内第{}点{:.1}m 窗口{}s 停留{:.1}s) -> 第{}次比对(指纹={} 距上次{:.1}s)",
-                target_km,
-                i,
-                offset_s,
-                hit_idx + 1,
-                num_of(points[hit_idx].get("runMileage"), 0.0),
-                face_time,
-                capture_s,
-                checks_done + 1,
-                &face_fp[..face_fp.len().min(8)],
-                since_last
+            notify_closure(
+                "batch",
+                cum_mileage_m,
+                json!({"batch": i, "total": total}),
             );
-            last_check_ts = Some(now_ts);
-            let mut failed_check: Option<String> = None;
-            for attempt in 1..=FACE_REQUEST_MAX {
-                let res = face_run_compare_face(
-                    &params.school_url,
-                    &params.uuid,
-                    &params.token,
-                    &face_b64,
-                    &ctx.record_id,
-                    &params.device_name,
+        } else {
+            // 慢速：按真实跑步节奏流式上报。把这一批 61 个点再切成最多
+            // SLOW_STREAM_SLICE_SECONDS 秒的小片，到点才发一个小包；
+            // 抽查刷脸也等真正跑到对应公里才触发。
+            let batch_wall0 = Instant::now();
+            let mut cursor = 0usize;
+            let mut ci = 0usize;
+            while cursor < points.len() {
+                // 流式模式每个小片都检查一次取消标志，登出/取消最多 10 秒内生效。
+                if params
+                    .cancel
+                    .as_ref()
+                    .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                    .unwrap_or(false)
+                {
+                    return Err(AppError::new("任务被取消"));
+                }
+                // 同一轨迹点命中多个抽查阈值时，前一个已经报过，这里只补做比对。
+                if ci < due_checks.len() && due_checks[ci].2 < cursor {
+                    let (target_km, offset_s, hit_idx) = due_checks[ci];
+                    let capture_s = face_capture_seconds(&face_time);
+                    let hit_mileage_m = num_of(points[hit_idx].get("runMileage"), 0.0);
+                    let failed = perform_face_check(
+                        params,
+                        &ctx,
+                        i,
+                        target_km,
+                        offset_s,
+                        hit_idx,
+                        hit_mileage_m,
+                        &face_time,
+                        checks_done,
+                        capture_s,
+                        &mut last_check_ts,
+                    )?;
+                    if let Some(reason) = failed {
+                        log_warn!("[yun_run] {} —— 已立即终止后续里程上报", reason);
+                        if reported.is_empty() {
+                            return Err(AppError::new(format!(
+                                "{}，且服务端还没有任何已上报里程",
+                                reason
+                            )));
+                        }
+                        ctx.checks_done = checks_done;
+                        return finalize_run(&ctx, &reported, Some(&reason), &mut notify_closure);
+                    }
+                    checks_done += 1;
+                    ci += 1;
+                    continue;
+                }
+
+                let mut end = slow_slice_end(&points, cursor);
+                let mut check_at_end: Option<(f64, i64, usize)> = None;
+                if ci < due_checks.len() && due_checks[ci].2 <= end {
+                    let c = due_checks[ci];
+                    end = c.2.max(cursor);
+                    check_at_end = Some(c);
+                }
+
+                // 等到片尾这个点应有的真实时刻再发，不发未来数据。
+                let target_off = (int_of(points[end].get("runTime"), 0) - base_t).max(0) as f64;
+                let gap_s = (target_off - batch_wall0.elapsed().as_secs_f64()).max(0.0);
+                sleep_s(gap_s);
+                report_through(
+                    params,
+                    y_point,
+                    end,
+                    &mut sent_upto,
+                    &mut last_reported_pt,
+                    &mut reported,
                 );
-                let code = res.get("code").and_then(|v| v.as_i64());
-                let data_out = res.get("data");
-                let status = data_out
-                    .filter(|d| d.is_object())
-                    .and_then(|d| d.get("status"))
-                    .and_then(|s| s.as_str())
-                    .map(|s| s.to_string());
+                let slice_mileage_m = num_of(points[end].get("runMileage"), 0.0);
+                notify_closure(
+                    "batch",
+                    slice_mileage_m,
+                    json!({"batch": i, "total": total}),
+                );
                 log_info!(
-                    "[yun_run] [人脸] 第{}次比对(第{}/{}发)返回 -> status={} code={} msg={} 本次请求{:.1}s",
-                    checks_done + 1,
-                    attempt,
-                    FACE_REQUEST_MAX,
-                    status.as_deref().unwrap_or("None"),
-                    code.map(|c| c.to_string()).unwrap_or_else(|| "None".into()),
-                    res.get("msg").and_then(|v| v.as_str()).unwrap_or(""),
-                    now_ts.elapsed().as_secs_f64()
+                    "[yun_run] [慢速] 批{}/{} 点{}~{} 批内{}s 累计{:.1}m 墙钟{:.1}s",
+                    i,
+                    total,
+                    cursor + 1,
+                    end + 1,
+                    int_of(points[end].get("runTime"), 0) - base_t,
+                    slice_mileage_m,
+                    ctx.t0.elapsed().as_secs_f64()
                 );
-                match face_compare_verdict(&res) {
-                    FaceCompareVerdict::Passed => break,
-                    FaceCompareVerdict::Failed => {
-                        // 服务器已明确判定不合格：立即停止补发并终止后续批次/上报，
-                        // 走下方失败收尾（带失败原因 finish，避免继续制造里程）
-                        failed_check = Some(format!(
-                            "人脸识别对比失败(抽查点 {}km)",
-                            target_km
-                        ));
-                        log_warn!(
-                            "[yun_run] [人脸] 服务器判定比对不合格(抽查点{:.2}km)，立即终止跑步 完整响应={}",
-                            target_km,
-                            serde_json::to_string(&res).unwrap_or_default()
-                        );
-                        break;
-                    }
-                    FaceCompareVerdict::Retryable => {
-                        if attempt == FACE_REQUEST_MAX {
-                            let raw_txt = serde_json::to_string(&res).unwrap_or_default();
-                            log_warn!(
-                                "[yun_run] [人脸] 第{}次比对接口异常(抽查点{:.2}km 共{}发)，不判定为刷脸不合格，继续跑完 完整响应={}",
-                                checks_done + 1,
-                                target_km,
-                                attempt,
-                                raw_txt.chars().take(800).collect::<String>()
-                            );
-                            break;
+                cursor = end + 1;
+
+                if let Some((target_km, offset_s, hit_idx)) = check_at_end {
+                    let capture_s = face_capture_seconds(&face_time);
+                    let hit_mileage_m = num_of(points[hit_idx].get("runMileage"), 0.0);
+                    let failed = perform_face_check(
+                        params,
+                        &ctx,
+                        i,
+                        target_km,
+                        offset_s,
+                        hit_idx,
+                        hit_mileage_m,
+                        &face_time,
+                        checks_done,
+                        capture_s,
+                        &mut last_check_ts,
+                    )?;
+                    if let Some(reason) = failed {
+                        log_warn!("[yun_run] {} —— 已立即终止后续里程上报", reason);
+                        if reported.is_empty() {
+                            return Err(AppError::new(format!(
+                                "{}，且服务端还没有任何已上报里程",
+                                reason
+                            )));
                         }
-                        let window = match &face_time {
-                            Value::Number(n) => n.as_f64().unwrap_or(0.0),
-                            Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
-                            _ => 0.0,
-                        };
-                        if window > 0.0
-                            && due_ts.elapsed().as_secs_f64() + FACE_RETRY_WAIT_S >= window
-                        {
-                            log_warn!(
-                                "[yun_run] [人脸] 比对连续异常且识别窗口 {}s 将用尽，停止补发（继续跑完）",
-                                window
-                            );
-                            break;
-                        }
-                        sleep_s(FACE_RETRY_WAIT_S);
+                        ctx.checks_done = checks_done;
+                        return finalize_run(&ctx, &reported, Some(&reason), &mut notify_closure);
                     }
+                    checks_done += 1;
+                    ci += 1;
                 }
             }
-            if let Some(reason) = failed_check {
-                log_warn!("[yun_run] {} —— 已立即终止后续里程上报", reason);
-                if reported.is_empty() {
-                    return Err(AppError::new(format!(
-                        "{}，且服务端还没有任何已上报里程",
-                        reason
-                    )));
-                }
-                ctx.checks_done = checks_done;
-                return finalize_run(&ctx, &reported, Some(&reason), &mut notify_closure);
-            }
-            checks_done += 1;
         }
-
-        let tail_s = (batch_seconds as f64 - waited_s).max(0.0);
-        sleep_s(if params.fast { 0.05 } else { tail_s });
-
-        report_through(
-            params,
-            y_point,
-            points.len() - 1,
-            &mut sent_upto,
-            &mut last_reported_pt,
-            &mut reported,
-        );
-        notify_closure(
-            "batch",
-            cum_mileage_m,
-            json!({"batch": i, "total": total}),
-        );
 
         if i == total {
             ctx.checks_done = checks_done;
@@ -2086,5 +2251,27 @@ mod tests {
         assert!(reported.is_empty());
         assert_eq!(sent_upto, 2);
         assert!(last_reported.is_none());
+    }
+
+    #[test]
+    fn slow_stream_slices_by_real_seconds() {
+        // 2s 一个点（首个 6s）：每片跨度不超过 10s，且切片必须严格向后推进、不丢点。
+        let points: Vec<Value> = vec![
+            json!({"runTime": 6}),
+            json!({"runTime": 8}),
+            json!({"runTime": 10}),
+            json!({"runTime": 12}),
+            json!({"runTime": 14}),
+            json!({"runTime": 16}),
+            json!({"runTime": 18}),
+            json!({"runTime": 20}),
+        ];
+        // 从 6s 起，10s 跨度内可包含到 16s（6..=16），下一个 18s 超界
+        assert_eq!(slow_slice_end(&points, 0), 5);
+        // 从 18s 起只剩 18、20 两个点
+        assert_eq!(slow_slice_end(&points, 6), 7);
+        // 单点批也至少推进 1 个点，避免死循环
+        let single = vec![json!({"runTime": 120})];
+        assert_eq!(slow_slice_end(&single, 0), 0);
     }
 }

@@ -132,8 +132,8 @@ fn profile_lines(root: &Path) -> Vec<String> {
             }
         }
     };
-    // 四行：姓名·学号 / 学校 / 班级 / 专业
-    vec![format!("{name} · {sid}"), school, class_name, major]
+    // 四行：姓名·学号 / 学校 / 专业 / 班级
+    vec![format!("{name}·{sid}"), school, major, class_name]
 }
 
 fn send_result(proxy: &EventLoopProxy<UserEvent>, id: u64, value: Value) {
@@ -165,7 +165,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let window = match WindowBuilder::new()
-        .with_title("fxxkyunyundong · 3.2.0")
+        .with_title("fxxkyunyundong · 3.2.1")
         .with_inner_size(LogicalSize::new(1280.0_f64, 820.0_f64))
         .with_min_inner_size(LogicalSize::new(960.0_f64, 640.0_f64))
         .build(&event_loop)
@@ -374,4 +374,29 @@ fn main() {
         }
         let _ = (&window, &web_context);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watermark_lines_order_is_name_school_major_class() {
+        let dir = std::env::temp_dir().join(format!("fxxk_wm_test_{}", std::process::id()));
+        let data = dir.join("data");
+        let _ = fs::create_dir_all(&data);
+        let profile = r#"{"profile":{"name":"李程恩","student_id":"2601011195","school":"安徽三联学院","class_name":"2026级1班","major":"计算机科学与技术"}}"#;
+        fs::write(data.join("watermark_profile.json"), profile).unwrap();
+        let lines = profile_lines(&dir);
+        assert_eq!(
+            lines,
+            vec![
+                "李程恩·2601011195".to_string(),
+                "安徽三联学院".to_string(),
+                "计算机科学与技术".to_string(),
+                "2026级1班".to_string(),
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

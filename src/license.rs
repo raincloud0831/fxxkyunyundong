@@ -105,7 +105,7 @@ fn pick_str<'a>(data: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 }
 
 /// 从原登录接口返回的学生信息中提取水印资料，不修改登录请求或响应。
-/// 水印分四行显示：姓名·学号 / 学校 / 班级 / 专业；班级与专业分开保存，
+/// 水印分四行显示：姓名·学号 / 学校 / 专业 / 班级；班级与专业分开保存，
 /// 避免拼成一行后被长度上限截断。
 pub fn profile_from_session(session: &Value) -> Result<HashMap<String, String>, ActivationError> {
     let data = session;
