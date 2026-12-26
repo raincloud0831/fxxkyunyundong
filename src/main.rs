@@ -165,7 +165,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let window = match WindowBuilder::new()
-        .with_title("fxxkyunyundong · 3.1")
+        .with_title("fxxkyunyundong · 3.2.0")
         .with_inner_size(LogicalSize::new(1280.0_f64, 820.0_f64))
         .with_min_inner_size(LogicalSize::new(960.0_f64, 640.0_f64))
         .build(&event_loop)

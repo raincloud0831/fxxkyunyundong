@@ -1331,7 +1331,9 @@ fn report_through(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    if end_idx >= points.len() {
+    if end_idx >= points.len() || *sent_upto > end_idx {
+        // 同一批内多个抽查阈值命中同一个点（或 sent_upto 已越过 end_idx）时，
+        // 该区间没有新的里程点可报，直接跳过，避免 `points[sent_upto..=end_idx]` 反向切片 panic。
         return;
     }
     let sub = if *sent_upto == 0 && end_idx == points.len() - 1 {
@@ -1594,6 +1596,17 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
     let mut pending_checks = random_list;
     pending_checks.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
+    // 本地轨迹目录始终按用户所选学校编码（含 125-2 这类本机别名）存放，
+    // 不能按协议字段 school_id 去找，否则别名学校会读不到刚保存/勾选的轨迹。
+    let tracks_json_dir = crate::paths::check_path_part("school_code", &params.school_code)
+        .map(|code| {
+            crate::paths::data_dir()
+                .join("tracks")
+                .join(code)
+                .to_string_lossy()
+                .to_string()
+        })
+        .map_err(AppError::new)?;
     let gen_params = track::GenerateParams {
         target_distance: params.target_distance as f64,
         record_id: record_id.clone(),
@@ -1607,7 +1620,7 @@ pub fn yun_run(params: &YunRunParams, on_progress: &mut dyn FnMut(Value)) -> App
         cadence_range_spm: params.cadence_range_spm,
         pace_range_min_per_km: params.pace_range_min_per_km,
         stride_range: params.stride_range,
-        json_dir: None,
+        json_dir: Some(tracks_json_dir),
         random_seed: None,
         start_epoch_s: Some(start_epoch),
         route_mode: "auto".to_string(),
@@ -2026,5 +2039,52 @@ mod tests {
             FaceCompareVerdict::Retryable
         );
         assert_eq!(face_compare_verdict(&Value::Null), FaceCompareVerdict::Retryable);
+    }
+
+    #[test]
+    fn report_through_skips_when_already_past_end_index() {
+        // 同一批内两个抽查阈值命中同一点时，第二次上报的 end_idx 会小于 sent_upto；
+        // 这里必须直接跳过（旧实现 `&points[sent_upto..=end_idx]` 会反向切片 panic）。
+        let params = YunRunParams {
+            school_url: "http://127.0.0.1:1".into(),
+            school_code: "test".into(),
+            school_id: "test".into(),
+            uuid: "u".into(),
+            device_name: "d".into(),
+            token: "t".into(),
+            target_distance: 1000,
+            user: "user".into(),
+            pace_range_min_per_km: (6.8, 8.2),
+            cadence_range_spm: (132.0, 150.0),
+            stride_range: (0.92, 1.02),
+            style: None,
+            fast: true,
+            preferred_ra_name: None,
+            face_image_paths: Vec::new(),
+            track_files: Vec::new(),
+            lane_m: 0.0,
+            replay_points: None,
+            cancel: None,
+        };
+        let y_point = json!({
+            "cardPointList": [
+                {"runMileage": 0.0, "runTime": 0},
+                {"runMileage": 400.0, "runTime": 100}
+            ]
+        });
+        let mut sent_upto = 2usize;
+        let mut last_reported = None;
+        let mut reported = Vec::new();
+        report_through(
+            &params,
+            &y_point,
+            1,
+            &mut sent_upto,
+            &mut last_reported,
+            &mut reported,
+        );
+        assert!(reported.is_empty());
+        assert_eq!(sent_upto, 2);
+        assert!(last_reported.is_none());
     }
 }

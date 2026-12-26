@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 const SCHOOL_REFRESH_MIN_INTERVAL_S: u64 = 15;
 const SCHOOL_REFRESH_FAIL_BACKOFF_S: u64 = 5;
-const SKIP_SCHOOL_NAMES: [&str; 1] = ["安徽农业大学"];
 
 fn fallback_schools() -> Vec<(&'static str, Value)> {
     vec![
@@ -312,10 +311,6 @@ fn normalize_online(schools: &[Value]) -> HashMap<String, Value> {
             .trim()
             .to_string();
         if code.is_empty() || url.is_empty() {
-            continue;
-        }
-        if SKIP_SCHOOL_NAMES.contains(&name.as_str()) {
-            log_info!("[cache] 按本地配置剔除学校：{}（{}）", name, url);
             continue;
         }
         if !grouped.contains_key(&code) {
@@ -722,4 +717,41 @@ pub fn cached_school_codes() -> Vec<String> {
     let mut keys: Vec<String> = cache.schools.keys().cloned().collect();
     keys.sort();
     keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_school_code_keeps_both_schools() {
+        // 125 同时对应安徽三联学院与安徽农业大学：不能再把安徽农业大学剔除，
+        // 第 2 条挂本机别名 125-2，两条的协议 schoolId 都保持 125。
+        let schools = vec![
+            json!({"schoolCode": "125", "schoolName": "安徽三联学院", "schoolUrl": "https://sports.aiyyd.com:8000/"}),
+            json!({"schoolCode": "125", "schoolName": "安徽农业大学", "schoolUrl": "http://192.168.5.134:8080/"}),
+        ];
+        let online = normalize_online(&schools);
+        assert_eq!(online.len(), 2, "重号学校应全部保留而不是覆盖/剔除");
+        assert_eq!(online["125"]["schoolName"], "安徽三联学院");
+        assert_eq!(online["125"]["schoolId"], "125");
+        assert_eq!(online["125-2"]["schoolName"], "安徽农业大学");
+        assert_eq!(online["125-2"]["schoolId"], "125");
+        assert_eq!(
+            online["125-2"]["schoolUrl"],
+            "http://192.168.5.134:8080/"
+        );
+    }
+
+    #[test]
+    fn private_url_school_gets_alias_even_when_listed_first() {
+        let schools = vec![
+            json!({"schoolCode": "125", "schoolName": "安徽农业大学", "schoolUrl": "http://192.168.5.134:8080/"}),
+            json!({"schoolCode": "125", "schoolName": "安徽三联学院", "schoolUrl": "https://sports.aiyyd.com:8000/"}),
+        ];
+        let online = normalize_online(&schools);
+        assert_eq!(online["125"]["schoolName"], "安徽三联学院");
+        assert_eq!(online["125-2"]["schoolName"], "安徽农业大学");
+        assert_eq!(online["125-2"]["schoolId"], "125");
+    }
 }

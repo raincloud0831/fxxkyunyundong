@@ -434,6 +434,16 @@ pub fn api_preflight(req: &PreflightRequest) -> AppResult<Value> {
     let cadence_range = range_from_options(&options, "cadence_range_spm");
     let stride_range = range_from_options(&options, "stride_range_m");
     let picked = track::selected(&req.school_code, &req.ra_name);
+    // 与保存/勾选一致，本地轨迹目录按学校编码（含本机别名）定位。
+    let tracks_json_dir = paths::check_path_part("school_code", &req.school_code)
+        .map(|code| {
+            paths::data_dir()
+                .join("tracks")
+                .join(code)
+                .to_string_lossy()
+                .to_string()
+        })
+        .ok();
     let params = track::GenerateParams {
         target_distance: distance as f64,
         record_id: "preflight".into(),
@@ -443,7 +453,7 @@ pub fn api_preflight(req: &PreflightRequest) -> AppResult<Value> {
         cadence_range_spm: cadence_range,
         pace_range_min_per_km: pace_range,
         stride_range,
-        json_dir: None,
+        json_dir: tracks_json_dir,
         random_seed: Some(seed),
         start_epoch_s: None,
         route_mode: "auto".into(),
