@@ -2,6 +2,8 @@
 
 面向 Windows 的校园跑步桌面工作台，云运动平台的第三方开源客户端。个人单账号版，以 GPL-3.0 开源。
 
+##### 当前最新[Release](https://github.com/raincloud0831/fxxkyunyundong/releases/tag/v3.2.1)版本v3.2.1，实测兼容云运动最新版(3.6.9)
+
 [仓库地址](https://github.com/raincloud0831/fxxkyunyundong) · [问题反馈](https://github.com/raincloud0831/fxxkyunyundong/issues) · [许可证](LICENSE)
 
 > 本项目与云运动平台及各学校官方无关。请遵守当地法律法规和学校规定，自行评估使用风险。
